@@ -1,5 +1,6 @@
 extends Node3D
-## 移动模拟器 MoveSim 0.1.12
+## 移动模拟器 MoveSim 0.1.13
+## 0.1.13: AK开镜按和平精英参考(机匣导轨下中延伸/照门大准星居中,Ayush整套开镜不再藏枪),袖子缩小,后坐力加强(枪口上跳+相机上抬连发累积停火回正)
 ## 0.1.12: 持刀姿态重做(对标暗区式右手握柄+刀身左前斜出)
 ## 0.1.10(手模): 手模位置/比例/左手姿态/开镜缩放重调,减少穿模与巨手
 ## 0.1.10: 疾跑持枪改为标准 FPS 姿态(枪适度下沉+枪口略朝左前下,不再横置右半屏)
@@ -7,7 +8,7 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.12"
+const VERSION := "0.1.13"
 
 # ---------- 数据驱动武器表 ----------
 # lh_swing / lh_ads_swing: 左上臂额外旋转(度),按枪调左手扶护木(Grok 版合并)
@@ -24,7 +25,7 @@ const GUNS := [
 		"rpm": 680.0, "mag": 30, "kick": 0.5},
 	{"name": "AKS-74U", "path": "res://assets/models/ak74u/ak74u.glb", "scale": 0.0655, "rot_y": 180.0,
 		"off": Vector3(0, 0.03, 0.02), "sight_y": 0.07, "lh_z": -0.26,
-		"ads": Vector3(0.0, -0.068, -0.50), "ads_fov": 58.0, "ads_scale": 0.88,
+		"ads": Vector3(0.0, -0.105, -0.40), "ads_fov": 52.0, "ads_scale": 1.08,
 		"lh_swing": Vector3(6, 0, -40), "lh_ads_swing": Vector3(12, -8, -24),
 		"rpm": 700.0, "mag": 30, "kick": 0.7},
 	{"name": "M9刺刀", "path": "", "scale": 1.0, "rot_y": 0.0, "knife": true,
@@ -130,6 +131,8 @@ var sway_pos := Vector2.ZERO   # 枪身惯性滞后(位置)
 var sway_rot := Vector2.ZERO   # 枪身惯性滞后(旋转)
 var look_vel := Vector2.ZERO
 var recoil := 0.0
+var recoil_cam := 0.0  # 相机后坐上抬,连发累积停火回正
+var recoil_cam_y := 0.0
 var bloom := 0.0  # 连发散布累积,停火衰减
 var time_alive := 0.0
 
@@ -601,7 +604,7 @@ func _build_github_arms() -> void:
 		# 手相对枪根:略后、略下,缩小到与枪模匹配,减少巨掌穿模
 		gdquest_root.position = Vector3(0.04, -0.028, -0.06)
 		gdquest_root.rotation_degrees = Vector3(4, 0, 0)
-		gdquest_root.scale = Vector3.ONE * 0.36
+		gdquest_root.scale = Vector3.ONE * 0.31
 		gun_root.add_child(gdquest_root)
 		var aps := gdquest_root.find_children("*", "AnimationPlayer", true, false)
 		gdquest_anim = aps[0] if aps.size() > 0 else null
@@ -642,9 +645,9 @@ void fragment() {
 	var ascene := load("res://assets/models/ayush_arms/scene.gltf") as PackedScene
 	if ascene:
 		ayush_root = ascene.instantiate() as Node3D
-		ayush_root.position = Vector3(0.02, -0.08, -0.18)
+		ayush_root.position = Vector3(0.07, -0.11, -0.13)
 		ayush_root.rotation_degrees = Vector3(2, 180, 0)
-		ayush_root.scale = Vector3.ONE * 0.28
+		ayush_root.scale = Vector3.ONE * 0.24
 		gun_root.add_child(ayush_root)
 		var aps2 := ayush_root.find_children("*", "AnimationPlayer", true, false)
 		ayush_anim = aps2[0] if aps2.size() > 0 else null
@@ -2207,7 +2210,9 @@ func _physics_process(delta: float) -> void:
 				horiz = horiz.normalized() * allowed
 				head.position.x = horiz.x
 				head.position.z = horiz.z
-	head.rotation = Vector3(pitch + sin(bob_phase * 2.0) * 0.008 * bob_amt * sw, yaw,
+	recoil_cam = lerpf(recoil_cam, 0.0, delta * 4.5)
+	recoil_cam_y = lerpf(recoil_cam_y, 0.0, delta * 4.5)
+	head.rotation = Vector3(pitch + recoil_cam + sin(bob_phase * 2.0) * 0.008 * bob_amt * sw, yaw + recoil_cam_y,
 		lean * -0.235 + cos(bob_phase) * 0.016 * bob_amt * sw)
 	var optic_now: bool = GUNS[gun_idx].get("optic", false)
 	camera.fov = fov_base if optic_now else lerpf(fov_base, float(GUNS[gun_idx].ads_fov), ads_t)
@@ -2229,9 +2234,9 @@ func _physics_process(delta: float) -> void:
 		else:
 			gdquest_root.position = Vector3(0.04, -0.028, -0.06)
 			gdquest_root.rotation_degrees = Vector3(4, 0, 0)
-			gdquest_root.scale = Vector3.ONE * 0.36
+			gdquest_root.scale = Vector3.ONE * 0.31
 	if ayush_root:
-		ayush_root.visible = hand_model == 1 and gun_idx == 2 and show_hands and not is_knife_now
+		ayush_root.visible = hand_model == 1 and gun_idx == 2 and not is_knife_now  # 整套含枪,开镜藏它=枪消失
 	_update_scope(optic_now)
 
 	# ---- 枪身惯性滞后 sway ----
@@ -2244,7 +2249,7 @@ func _physics_process(delta: float) -> void:
 		clampf(look_vel.x * 0.0016, -0.11, 0.11)) * sway_amount * lerpf(1.0, 0.3, ads_t)
 	sway_rot = sway_rot.lerp(rot_target, delta * 8.0)
 	look_vel = look_vel.lerp(Vector2.ZERO, delta * 10.0)
-	recoil = lerpf(recoil, 0.0, delta * 11.0)
+	recoil = lerpf(recoil, 0.0, delta * 6.0)
 	bloom = maxf(bloom - delta * 0.035, 0.0)
 
 	var cfg: Dictionary = GUNS[gun_idx]
@@ -2258,12 +2263,12 @@ func _physics_process(delta: float) -> void:
 	var st := sprint_t * sprint_t * (3.0 - 2.0 * sprint_t)
 	var sprint_pos := Vector3(0.14, -0.38, -0.40) if cfg.get("knife", false) else Vector3(0.20, -0.42, -0.48)
 	gpos = gpos.lerp(sprint_pos, st)
-	gpos += Vector3(sway_pos.x + bob_x * 1.1, sway_pos.y + bob_y * 1.15 + breathe * 1.6, recoil * 0.05)
+	gpos += Vector3(sway_pos.x + bob_x * 1.1, sway_pos.y + bob_y * 1.15 + breathe * 1.6 + recoil * 0.022, recoil * 0.10)
 	gpos.y += sin(bob_phase * 2.0) * 0.028 * st * bob_amt
 	gpos.x += cos(bob_phase) * 0.022 * st * bob_amt
 	gun_root.position = gpos
 	gun_root.rotation = Vector3(
-		sway_rot.x + recoil * 0.06 - st * 0.42 + sin(bob_phase * 2.0) * 0.025 * bob_amt * sw,
+		sway_rot.x + recoil * 0.16 - st * 0.42 + sin(bob_phase * 2.0) * 0.025 * bob_amt * sw,
 		sway_rot.y + st * 0.55 + cos(bob_phase) * 0.025 * bob_amt * sw,
 		sway_rot.y * 0.45 + st * 0.28 + cos(bob_phase) * 0.035 * bob_amt * sw)
 	if switch_t > 0.0:
@@ -2491,8 +2496,10 @@ func _shoot() -> void:
 	recoil = minf(recoil + float(cfg.kick), 1.2)
 	bloom = minf(bloom + 0.0045, 0.030)
 	# 后坐力:上跳 + 随机横跳,开镜时减小
-	pitch = clampf(pitch + 0.011 * float(cfg.kick) * lerpf(1.0, 0.55, ads_t), -1.45, 1.45)
-	yaw += randf_range(-1.0, 1.0) * 0.0045 * float(cfg.kick) * lerpf(1.0, 0.5, ads_t)
+	var rk := float(cfg.kick) * lerpf(1.0, 0.6, ads_t)
+	recoil_cam = minf(recoil_cam + 0.020 * rk, 0.14)
+	recoil_cam_y = clampf(recoil_cam_y + randf_range(-1.0, 1.0) * 0.006 * rk, -0.05, 0.05)
+	pitch = clampf(pitch + 0.004 * rk, -1.45, 1.45)  # 少量永久上抬,主要靠 recoil_cam 回正
 	flash_light.light_energy = 1.7
 	flash_quad.visible = true
 	flash_t = 0.045
