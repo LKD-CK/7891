@@ -1,5 +1,6 @@
 extends Node3D
-## 移动模拟器 MoveSim 0.1.17
+## 移动模拟器 MoveSim 0.1.18
+## 0.1.18: SCAR开镜贴图(隐藏枪手大模型,全屏红点贴图等比适配,开火视角抖动+贴图同步微抖)
 ## 0.1.17: 脚步音效重上,每种7-8段不同步段随机不重复;0.1.16: 四枪 SCAR/AUG/AKM(长枪管木护木)/AKS-74U(短枪管保留)+刀;后坐力 AKM最大 74U次之 SCAR居中 AUG最小
 ## 0.1.14: 逐枪瞄具按参考 SCAR开放式红点/AUG四倍大圆镜筒十字红点/AK机瞄左手扶护木
 ## 0.1.13: AK开镜按和平精英参考(机匣导轨下中延伸/照门大准星居中,Ayush整套开镜不再藏枪),袖子缩小,后坐力加强(枪口上跳+相机上抬连发累积停火回正)
@@ -10,7 +11,7 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.17"
+const VERSION := "0.1.18"
 
 # ---------- 数据驱动武器表 ----------
 # lh_swing / lh_ads_swing: 左上臂额外旋转(度),按枪调左手扶护木(Grok 版合并)
@@ -77,6 +78,7 @@ var warp_ignore := false      # 边缘回中后忽略一次鼠标移动事件
 var scope_vp: SubViewport
 var scope_cam: Camera3D
 var scope_rect: TextureRect
+var ads_overlay: TextureRect  # SCAR开镜贴图(红点正中心2400x1350)
 var gdquest_root: Node3D
 var gdquest_anim: AnimationPlayer
 var ayush_root: Node3D
@@ -1045,6 +1047,13 @@ func _build_hud() -> void:
 	sm.shader = sh
 	scope_rect.material = sm
 	layer.add_child(scope_rect)
+	ads_overlay = TextureRect.new()
+	ads_overlay.texture = load("res://assets/ui/red-dot-ads-overlay.png")
+	ads_overlay.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ads_overlay.stretch_mode = TextureRect.STRETCH_SCALE
+	ads_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ads_overlay.visible = false
+	layer.add_child(ads_overlay)
 	hud = Control.new()
 	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE  # 关键:空白区触摸穿透到视角/摇杆
@@ -1364,16 +1373,33 @@ func _draw_reddot(c: Vector2, vp: Vector2, a: float) -> void:
 	hud.draw_circle(c, 3.2 * u, Color(1, 0.15, 0.1, 1.0 * a))
 	hud.draw_circle(c, 1.4 * u, Color(1, 0.75, 0.7, 1.0 * a))
 
+# SCAR开镜贴图:按屏幕高度等比缩放居中,红点(图中心)对准屏幕中心,超宽屏不拉伸
+# 开火:视角抖动走 recoil_cam(已有),贴图同步微抖(上抬+随机横移,随recoil衰减)
+func _update_ads_overlay(reddot_now: bool) -> void:
+	if ads_overlay == null:
+		return
+	var on := reddot_now and ads_t > 0.35
+	ads_overlay.visible = on
+	if not on:
+		return
+	var vp := get_viewport().get_visible_rect().size
+	var a := clampf((ads_t - 0.35) / 0.4, 0.0, 1.0)
+	ads_overlay.modulate.a = a
+	var zoom := lerpf(1.07, 1.0, _smooth01(a))
+	var h := vp.y * zoom
+	var w := h * (2400.0 / 1350.0)
+	var shake := Vector2(recoil_cam_y * vp.y * 1.4, -recoil_cam * vp.y * 1.4)
+	ads_overlay.size = Vector2(w, h)
+	ads_overlay.position = (vp - Vector2(w, h)) * 0.5 + shake * a
+
 func _draw_hud() -> void:
 	var vp := hud.size
 	var c := vp * 0.5
 	# AUG 光学瞄具(0.1.7 精致化):厚实金属镜框/倒角高光/调节旋钮/镜片反光/精细分划,镜外周围可见
 	var optic: bool = GUNS[gun_idx].get("optic", false)
-	if GUNS[gun_idx].get("reddot", false) and ads_t > 0.55:
-		_draw_reddot(c, vp, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0))
-	elif optic and ads_t > 0.55:
+	if optic and ads_t > 0.55:
 		_draw_scope_detail(c, vp.y * 0.47, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0), vp)
-	elif ads_t > 0.55 and not GUNS[gun_idx].get("knife", false):
+	elif ads_t > 0.55 and not GUNS[gun_idx].get("knife", false) and not GUNS[gun_idx].get("reddot", false):
 		_draw_iron_sight(c, vp, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0))
 	# 准星(光学瞄具完全开镜时隐藏,用分划)
 	if not (optic and ads_t > 0.9) and not (GUNS[gun_idx].get("reddot", false) and ads_t > 0.55):
@@ -2308,8 +2334,11 @@ func _physics_process(delta: float) -> void:
 	var ads_sc := float(GUNS[gun_idx].get("ads_scale", 0.88))
 	gun_root.scale = Vector3.ONE * lerpf(hip_sc, ads_sc, ads_t)
 	# 光学瞄具开镜仍藏枪+手(只留镜片);机瞄保留枪身与手
-	gun_root.visible = not (optic_now and ads_t > 0.55)
-	var show_hands := true if not optic_now else ads_t < 0.55  # 机瞄/红点保留手扶护木
+	var reddot_now: bool = GUNS[gun_idx].get("reddot", false)
+	var overlay_on := reddot_now and ads_t > 0.55
+	gun_root.visible = not (optic_now and ads_t > 0.55) and not overlay_on
+	var show_hands := (true if not optic_now else ads_t < 0.55) and not overlay_on
+	_update_ads_overlay(reddot_now)
 	var is_knife_now: bool = GUNS[gun_idx].get("knife", false)
 	if gdquest_root:
 		gdquest_root.visible = (hand_model == 0 or is_knife_now or (hand_model == 1 and gun_idx != 2)) and show_hands
