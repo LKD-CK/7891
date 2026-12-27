@@ -11,7 +11,7 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.18"
+const VERSION := "0.1.19"
 
 # ---------- 数据驱动武器表 ----------
 # lh_swing / lh_ads_swing: 左上臂额外旋转(度),按枪调左手扶护木(Grok 版合并)
@@ -170,6 +170,7 @@ var touch_ads_toggle := false
 var ads_press_at := {}      # touch_index -> 按下时刻(混合开镜判短点/长按)
 # ---- 体验设置(全部保存重启不丢) ----
 var ads_mode := 2           # 开镜方式:0长按开镜 1点击开镜 2混合开镜
+var ads_overlay_on := true  # 开镜贴图:开=SCAR贴图开镜 关=模型红点开镜
 var ads_slide := true       # 开镜可滑动屏幕:按住开镜按钮滑动转视角
 var lean_slide := true      # 探头可滑动屏幕:按住探头按钮滑动转视角
 var fire_mode := 0          # 0自动 1三连点射
@@ -289,6 +290,7 @@ func _load_config() -> void:
 		sprint_dist = clampf(float(cfg.get_value("set", "sprint_dist", 110.0)), 60.0, 220.0)
 		mouse_mode_opt = clampi(int(cfg.get_value("set", "mouse_mode", 0)), 0, 1)
 		ads_mode = clampi(int(cfg.get_value("set", "ads_mode", 2)), 0, 2)
+		ads_overlay_on = bool(cfg.get_value("set", "ads_overlay", true))
 		ads_slide = bool(cfg.get_value("set", "ads_slide", true))
 		lean_slide = bool(cfg.get_value("set", "lean_slide", true))
 		fire_mode = clampi(int(cfg.get_value("set", "fire_mode", 0)), 0, 1)
@@ -325,6 +327,7 @@ func _save_config() -> void:
 	cfg.set_value("set", "sprint_dist", sprint_dist)
 	cfg.set_value("set", "mouse_mode", mouse_mode_opt)
 	cfg.set_value("set", "ads_mode", ads_mode)
+	cfg.set_value("set", "ads_overlay", ads_overlay_on)
 	cfg.set_value("set", "ads_slide", ads_slide)
 	cfg.set_value("set", "lean_slide", lean_slide)
 	cfg.set_value("set", "fire_mode", fire_mode)
@@ -1378,7 +1381,7 @@ func _draw_reddot(c: Vector2, vp: Vector2, a: float) -> void:
 func _update_ads_overlay(reddot_now: bool) -> void:
 	if ads_overlay == null:
 		return
-	var on := reddot_now and ads_t > 0.35
+	var on := ads_overlay_on and reddot_now and ads_t > 0.35
 	ads_overlay.visible = on
 	if not on:
 		return
@@ -1399,6 +1402,8 @@ func _draw_hud() -> void:
 	var optic: bool = GUNS[gun_idx].get("optic", false)
 	if optic and ads_t > 0.55:
 		_draw_scope_detail(c, vp.y * 0.47, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0), vp)
+	elif ads_t > 0.55 and GUNS[gun_idx].get("reddot", false) and not ads_overlay_on:
+		_draw_reddot(c, vp, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0))
 	elif ads_t > 0.55 and not GUNS[gun_idx].get("knife", false) and not GUNS[gun_idx].get("reddot", false):
 		_draw_iron_sight(c, vp, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0))
 	# 准星(光学瞄具完全开镜时隐藏,用分划)
@@ -1728,6 +1733,8 @@ func _build_menu() -> void:
 			ads_mode = i
 			touch_ads_toggle = false
 			touch_held["ads"] = false))
+	base.add_child(_switch_row("开镜贴图", ads_overlay_on,
+		func(v: bool) -> void: ads_overlay_on = v))
 	base.add_child(_switch_row("开镜可滑动屏幕", ads_slide,
 		func(v: bool) -> void: ads_slide = v))
 	base.add_child(_switch_row("探头可滑动屏幕", lean_slide,
@@ -2335,7 +2342,7 @@ func _physics_process(delta: float) -> void:
 	gun_root.scale = Vector3.ONE * lerpf(hip_sc, ads_sc, ads_t)
 	# 光学瞄具开镜仍藏枪+手(只留镜片);机瞄保留枪身与手
 	var reddot_now: bool = GUNS[gun_idx].get("reddot", false)
-	var overlay_on := reddot_now and ads_t > 0.55
+	var overlay_on := ads_overlay_on and reddot_now and ads_t > 0.55
 	gun_root.visible = not (optic_now and ads_t > 0.55) and not overlay_on
 	var show_hands := (true if not optic_now else ads_t < 0.55) and not overlay_on
 	_update_ads_overlay(reddot_now)
@@ -2939,7 +2946,11 @@ func _run_capture() -> void:
 			_swing_knife()
 			await get_tree().create_timer(0.20).timeout
 	if shot_mode.begins_with("ads"):
-		_equip_gun(int(shot_mode.trim_prefix("ads")))
+		var ads_arg := shot_mode.trim_prefix("ads")
+		if ads_arg.ends_with("off"):
+			ads_overlay_on = false
+			ads_arg = ads_arg.trim_suffix("off")
+		_equip_gun(int(ads_arg))
 		touch_ads_toggle = true
 		await get_tree().create_timer(0.8).timeout
 	if shot_mode == "sprintpoint":
