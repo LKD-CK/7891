@@ -1,22 +1,36 @@
 extends Node3D
-## 移动模拟器 MoveSim 0.1.9
-## 0.1.9: 合并 Grok 版左手按枪数据驱动(lh_swing/lh_ads_swing/疾跑收手),保留 0.1.8 开镜隐手臂/枪缩小后移/Ayush 缩小/疾跑枪托右下枪口往右压
+## 移动模拟器 MoveSim 0.1.10
+## 0.1.10(手模): 手模位置/比例/左手姿态/开镜缩放重调,减少穿模与巨手
+## 0.1.10: 疾跑持枪改为标准 FPS 姿态(枪适度下沉+枪口略朝左前下,不再横置右半屏)
+## 0.1.9: 合并左手按枪数据驱动(lh_swing/lh_ads_swing/疾跑收手),开镜隐手臂/枪缩小后移/Ayush 缩小
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.9"
+const VERSION := "0.1.10"
 
 # ---------- 数据驱动武器表 ----------
 # lh_swing / lh_ads_swing: 左上臂额外旋转(度),按枪调左手扶护木(Grok 版合并)
 const GUNS := [
 	{"name": "SCAR-L", "path": "res://assets/models/scar/scar.glb", "scale": 0.0626, "rot_y": 0.0,
-		"off": Vector3(0, 0.02, -0.10), "sight_y": 0.085, "lh_z": -0.36, "ads": Vector3(0, -0.088, -0.60), "ads_fov": 42.0, "optic": true, "ads_scale": 0.7, "lh_swing": Vector3(2, -4, -40), "lh_ads_swing": Vector3(6, -10, -26), "rpm": 625.0, "mag": 30, "kick": 0.55},
+		"off": Vector3(0, 0.02, -0.10), "sight_y": 0.085, "lh_z": -0.36,
+		"ads": Vector3(0.0, -0.070, -0.48), "ads_fov": 42.0, "optic": true, "ads_scale": 0.85,
+		"lh_swing": Vector3(5, -6, -38), "lh_ads_swing": Vector3(10, -12, -22),
+		"rpm": 625.0, "mag": 30, "kick": 0.55},
 	{"name": "AUG A3", "path": "res://assets/models/aug/aug.glb", "scale": 0.093, "rot_y": 0.0,
-		"off": Vector3(0, 0.0, -0.02), "sight_y": 0.11, "lh_z": -0.30, "ads": Vector3(0, -0.118, -0.60), "ads_fov": 38.0, "optic": true, "lh_swing": Vector3(0, -2, -36), "lh_ads_swing": Vector3(4, -8, -22), "rpm": 680.0, "mag": 30, "kick": 0.5},
+		"off": Vector3(0, 0.0, -0.02), "sight_y": 0.11, "lh_z": -0.28,
+		"ads": Vector3(0.0, -0.095, -0.52), "ads_fov": 38.0, "optic": true, "ads_scale": 0.88,
+		"lh_swing": Vector3(3, -4, -34), "lh_ads_swing": Vector3(8, -10, -20),
+		"rpm": 680.0, "mag": 30, "kick": 0.5},
 	{"name": "AKS-74U", "path": "res://assets/models/ak74u/ak74u.glb", "scale": 0.0655, "rot_y": 180.0,
-		"off": Vector3(0, 0.03, 0.02), "sight_y": 0.07, "lh_z": -0.27, "ads": Vector3(0, -0.105, -0.66), "ads_fov": 58.0, "ads_scale": 0.62, "lh_swing": Vector3(4, 2, -44), "lh_ads_swing": Vector3(8, -6, -30), "rpm": 700.0, "mag": 30, "kick": 0.7},
+		"off": Vector3(0, 0.03, 0.02), "sight_y": 0.07, "lh_z": -0.26,
+		"ads": Vector3(0.0, -0.068, -0.50), "ads_fov": 58.0, "ads_scale": 0.88,
+		"lh_swing": Vector3(6, 0, -40), "lh_ads_swing": Vector3(12, -8, -24),
+		"rpm": 700.0, "mag": 30, "kick": 0.7},
 	{"name": "M9刺刀", "path": "", "scale": 1.0, "rot_y": 0.0, "knife": true,
-		"off": Vector3(0, 0, 0), "sight_y": 0.0, "lh_z": -0.27, "ads": Vector3(0.19, -0.21, -0.42), "ads_fov": 75.0, "ads_scale": 1.12, "lh_swing": Vector3(0, 0, -30), "lh_ads_swing": Vector3(0, 0, -30), "rpm": 130.0, "mag": 0, "kick": 0.0},
+		"off": Vector3(0, 0, 0), "sight_y": 0.0, "lh_z": -0.27,
+		"ads": Vector3(0.16, -0.18, -0.40), "ads_fov": 75.0, "ads_scale": 1.05,
+		"lh_swing": Vector3(0, 0, -28), "lh_ads_swing": Vector3(0, 0, -28),
+		"rpm": 130.0, "mag": 0, "kick": 0.0},
 ]
 
 # ---------- 动作与默认绑定 ----------
@@ -531,8 +545,8 @@ func _build_player() -> void:
 	scope_cam.cull_mask = 1  # 只看世界层1;枪/手在层2,开镜不进镜内
 	scope_vp.add_child(scope_cam)
 	gun_root = Node3D.new()
-	gun_root.position = Vector3(0.155, -0.175, -0.58)
-	gun_root.scale = Vector3.ONE * 0.9
+	gun_root.position = Vector3(0.17, -0.19, -0.50)
+	gun_root.scale = Vector3.ONE * 0.92
 	camera.add_child(gun_root)
 	muzzle = Node3D.new()
 	gun_root.add_child(muzzle)
@@ -583,18 +597,38 @@ func _build_github_arms() -> void:
 	var gscene := load("res://assets/models/gdquest_arms/fps_arms.glb") as PackedScene
 	if gscene:
 		gdquest_root = gscene.instantiate() as Node3D
-		gdquest_root.position = Vector3(0.06, -0.035, -0.10)
-		gdquest_root.rotation_degrees = Vector3(0, 0, 0)
-		gdquest_root.scale = Vector3.ONE * 0.40
+		# 手相对枪根:略后、略下,缩小到与枪模匹配,减少巨掌穿模
+		gdquest_root.position = Vector3(0.04, -0.028, -0.06)
+		gdquest_root.rotation_degrees = Vector3(4, 0, 0)
+		gdquest_root.scale = Vector3.ONE * 0.36
 		gun_root.add_child(gdquest_root)
 		var aps := gdquest_root.find_children("*", "AnimationPlayer", true, false)
 		gdquest_anim = aps[0] if aps.size() > 0 else null
 		if gdquest_anim:
 			# 手动推进动画,之后再叠左上臂前摆,否则动画每帧覆盖骨骼偏移
 			gdquest_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-		# GDQuest 无贴图,顶点色是红/蓝/绿调试色:着色器按主通道重映射为皮肤/手套/袖子
+		# 顶点色重映射:皮肤偏暖、战术手套深灰、袖子军绿;略加对比避免一团糊
 		var gsh := Shader.new()
-		gsh.code = "shader_type spatial; render_mode diffuse_lambert, specular_disabled; void fragment(){ vec3 c = COLOR.rgb; vec3 skin = vec3(0.62, 0.42, 0.30); vec3 glove = vec3(0.13, 0.14, 0.12); vec3 sleeve = vec3(0.23, 0.25, 0.19); vec3 alb = sleeve; if (c.r > c.g && c.r > c.b) alb = skin; else if (c.b >= c.r && c.b > c.g) alb = glove; ALBEDO = alb; ROUGHNESS = 0.95; }"
+		gsh.code = """shader_type spatial;
+render_mode diffuse_lambert, specular_schlick_ggx, cull_back;
+void fragment() {
+	vec3 c = COLOR.rgb;
+	vec3 skin = vec3(0.72, 0.52, 0.40);
+	vec3 glove = vec3(0.10, 0.11, 0.10);
+	vec3 sleeve = vec3(0.28, 0.30, 0.24);
+	vec3 alb = sleeve;
+	float rough = 0.72;
+	if (c.r > c.g + 0.05 && c.r > c.b + 0.05) {
+		alb = skin;
+		rough = 0.68;
+	} else if (c.b >= c.r && c.b > c.g) {
+		alb = glove;
+		rough = 0.88;
+	}
+	ALBEDO = alb;
+	ROUGHNESS = rough;
+	METALLIC = 0.0;
+}"""
 		var gmat := ShaderMaterial.new()
 		gmat.shader = gsh
 		for mi in gdquest_root.find_children("*", "MeshInstance3D", true, false):
@@ -607,9 +641,9 @@ func _build_github_arms() -> void:
 	var ascene := load("res://assets/models/ayush_arms/scene.gltf") as PackedScene
 	if ascene:
 		ayush_root = ascene.instantiate() as Node3D
-		ayush_root.position = Vector3(0.0, -0.10, -0.22)
-		ayush_root.rotation_degrees = Vector3(0, 180, 0)
-		ayush_root.scale = Vector3.ONE * 0.255
+		ayush_root.position = Vector3(0.02, -0.08, -0.18)
+		ayush_root.rotation_degrees = Vector3(2, 180, 0)
+		ayush_root.scale = Vector3.ONE * 0.28
 		gun_root.add_child(ayush_root)
 		var aps2 := ayush_root.find_children("*", "AnimationPlayer", true, false)
 		ayush_anim = aps2[0] if aps2.size() > 0 else null
@@ -662,12 +696,13 @@ func _apply_left_arm_swing() -> void:
 		return
 	if gdquest_anim:
 		gdquest_anim.advance(get_physics_process_delta_time())
-	# 按枪数据驱动左手扶护木角度;开镜/疾跑分别过渡(Grok 版合并)
+	# 按枪数据驱动左手扶护木;开镜收一点、疾跑再回收,避免硬拧成坨
 	var cfg: Dictionary = GUNS[gun_idx]
-	var hip_sw: Vector3 = cfg.get("lh_swing", Vector3(0, 0, -42))
+	var hip_sw: Vector3 = cfg.get("lh_swing", Vector3(0, 0, -38))
 	var ads_sw: Vector3 = cfg.get("lh_ads_swing", hip_sw)
-	var deg: Vector3 = hip_sw.lerp(ads_sw, ads_t)
-	deg = deg.lerp(Vector3(12, 8, -18), sprint_t)  # 疾跑时左手回收
+	var ae := ads_t * ads_t * (3.0 - 2.0 * ads_t)
+	var deg: Vector3 = hip_sw.lerp(ads_sw, ae)
+	deg = deg.lerp(Vector3(8, 6, -14), sprint_t)  # 疾跑轻回收,别夸张
 	var q := Quaternion(Vector3.RIGHT, deg_to_rad(deg.x)) * Quaternion(Vector3.UP, deg_to_rad(deg.y)) * Quaternion(Vector3.BACK, deg_to_rad(deg.z))
 	gdquest_skel.set_bone_pose_rotation(left_arm_bone, gdquest_skel.get_bone_pose_rotation(left_arm_bone) * q)
 
@@ -2170,10 +2205,17 @@ func _physics_process(delta: float) -> void:
 		lean * -0.235 + cos(bob_phase) * 0.016 * bob_amt * sw)
 	var optic_now: bool = GUNS[gun_idx].get("optic", false)
 	camera.fov = fov_base if optic_now else lerpf(fov_base, float(GUNS[gun_idx].ads_fov), ads_t)
-	gun_root.scale = Vector3.ONE * lerpf(0.80, float(GUNS[gun_idx].get("ads_scale", 0.9)), ads_t)
+	# 腰射略大、开镜收到 ads_scale;避免缩到 0.6 导致手模成坨
+	var hip_sc := 0.92
+	var ads_sc := float(GUNS[gun_idx].get("ads_scale", 0.88))
+	gun_root.scale = Vector3.ONE * lerpf(hip_sc, ads_sc, ads_t)
+	# 光学瞄具开镜仍藏枪+手(只留镜片);机瞄保留枪身与手
 	gun_root.visible = not (optic_now and ads_t > 0.55)
-	if gdquest_root: gdquest_root.visible = (hand_model == 0 or GUNS[gun_idx].get("knife", false) or (hand_model == 1 and gun_idx != 2)) and ads_t < 0.55
-	if ayush_root: ayush_root.visible = hand_model == 1 and gun_idx == 2 and ads_t < 0.55
+	var show_hands := ads_t < (0.92 if not optic_now else 0.55)
+	if gdquest_root:
+		gdquest_root.visible = (hand_model == 0 or GUNS[gun_idx].get("knife", false) or (hand_model == 1 and gun_idx != 2)) and show_hands
+	if ayush_root:
+		ayush_root.visible = hand_model == 1 and gun_idx == 2 and show_hands and not GUNS[gun_idx].get("knife", false)
 	_update_scope(optic_now)
 
 	# ---- 枪身惯性滞后 sway ----
@@ -2191,21 +2233,21 @@ func _physics_process(delta: float) -> void:
 
 	var cfg: Dictionary = GUNS[gun_idx]
 	# 腰射:枪托分界往后全部裁出画面外,只露主枪身向前+手,前臂从下边缘伸入
-	var hip_pos := Vector3(0.155, -0.175, -0.58)
+	var hip_pos := Vector3(0.17, -0.19, -0.50)
 	var ads_pos: Vector3 = cfg.ads
 	var gpos := hip_pos.lerp(ads_pos, ads_t)
-	# 战术疾跑:枪托右下、枪口往右压横置整枪在右半屏(用户原话,不采 Grok 左下版);随步伐摆动
+	# 疾跑:标准 FPS 持枪——适度下沉、略收,枪口朝左前下方;不横置右半屏、也不整枪出屏
 	sprint_t = move_toward(sprint_t, 1.0 if sprinting else 0.0, delta * 5.5)
 	var st := sprint_t * sprint_t * (3.0 - 2.0 * sprint_t)
-	gpos = gpos.lerp(Vector3(0.37, -0.27, -0.52), st)
+	gpos = gpos.lerp(Vector3(0.20, -0.42, -0.48), st)
 	gpos += Vector3(sway_pos.x + bob_x * 1.1, sway_pos.y + bob_y * 1.15 + breathe * 1.6, recoil * 0.05)
-	gpos.y += sin(bob_phase * 2.0) * 0.035 * st * bob_amt
-	gpos.x += cos(bob_phase) * 0.03 * st * bob_amt
+	gpos.y += sin(bob_phase * 2.0) * 0.028 * st * bob_amt
+	gpos.x += cos(bob_phase) * 0.022 * st * bob_amt
 	gun_root.position = gpos
 	gun_root.rotation = Vector3(
-		sway_rot.x + recoil * 0.06 - st * 0.18 + sin(bob_phase * 2.0) * 0.03 * bob_amt * sw,
-		sway_rot.y - st * 1.12 + cos(bob_phase) * 0.03 * bob_amt * sw,
-		sway_rot.y * 0.6 - st * 0.22 + cos(bob_phase) * 0.045 * bob_amt * sw)
+		sway_rot.x + recoil * 0.06 - st * 0.42 + sin(bob_phase * 2.0) * 0.025 * bob_amt * sw,
+		sway_rot.y + st * 0.55 + cos(bob_phase) * 0.025 * bob_amt * sw,
+		sway_rot.y * 0.45 + st * 0.28 + cos(bob_phase) * 0.035 * bob_amt * sw)
 	if switch_t > 0.0:
 		switch_t = maxf(switch_t - delta, 0.0)
 		var total := 0.42 if GUNS[gun_idx].get("knife", false) else 0.36
