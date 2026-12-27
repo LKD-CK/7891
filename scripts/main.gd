@@ -1,5 +1,6 @@
 extends Node3D
-## 移动模拟器 MoveSim 0.1.14
+## 移动模拟器 MoveSim 0.1.15
+## 0.1.15: 四枪 SCAR/AUG/AKM(长枪管木护木)/AKS-74U(短枪管保留)+刀;后坐力 AKM最大 74U次之 SCAR居中 AUG最小
 ## 0.1.14: 逐枪瞄具按参考 SCAR开放式红点/AUG四倍大圆镜筒十字红点/AK机瞄左手扶护木
 ## 0.1.13: AK开镜按和平精英参考(机匣导轨下中延伸/照门大准星居中,Ayush整套开镜不再藏枪),袖子缩小,后坐力加强(枪口上跳+相机上抬连发累积停火回正)
 ## 0.1.12: 持刀姿态重做(对标暗区式右手握柄+刀身左前斜出)
@@ -9,7 +10,7 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.14"
+const VERSION := "0.1.15"
 
 # ---------- 数据驱动武器表 ----------
 # lh_swing / lh_ads_swing: 左上臂额外旋转(度),按枪调左手扶护木(Grok 版合并)
@@ -18,17 +19,22 @@ const GUNS := [
 		"off": Vector3(0, 0.02, -0.10), "sight_y": 0.085, "lh_z": -0.36,
 		"ads": Vector3(0.0, -0.155, -0.54), "ads_fov": 62.0, "reddot": true, "ads_scale": 0.82,
 		"lh_swing": Vector3(5, -6, -38), "lh_ads_swing": Vector3(10, -12, -22),
-		"rpm": 625.0, "mag": 30, "kick": 0.55},
+		"rpm": 625.0, "mag": 30, "kick": 0.58},
 	{"name": "AUG A3", "path": "res://assets/models/aug/aug.glb", "scale": 0.093, "rot_y": 0.0,
 		"off": Vector3(0, 0.0, -0.02), "sight_y": 0.11, "lh_z": -0.28,
 		"ads": Vector3(0.0, -0.095, -0.52), "ads_fov": 38.0, "optic": true, "ads_scale": 0.88,
 		"lh_swing": Vector3(3, -4, -34), "lh_ads_swing": Vector3(8, -10, -20),
-		"rpm": 680.0, "mag": 30, "kick": 0.5},
+		"rpm": 680.0, "mag": 30, "kick": 0.38},
+	{"name": "AKM", "path": "res://assets/models/ak74u/ak74u.glb", "scale": 0.0655, "rot_y": 180.0,
+		"off": Vector3(0, 0.03, 0.02), "sight_y": 0.07, "lh_z": -0.26,
+		"ads": Vector3(0.0, -0.105, -0.40), "ads_fov": 52.0, "ads_scale": 1.08,
+		"lh_swing": Vector3(6, 0, -40), "lh_ads_swing": Vector3(12, -8, -24),
+		"rpm": 600.0, "mag": 30, "kick": 0.95},
 	{"name": "AKS-74U", "path": "res://assets/models/ak74u/ak74u.glb", "scale": 0.0655, "rot_y": 180.0,
 		"off": Vector3(0, 0.03, 0.02), "sight_y": 0.07, "lh_z": -0.26,
 		"ads": Vector3(0.0, -0.105, -0.40), "ads_fov": 52.0, "ads_scale": 1.08,
 		"lh_swing": Vector3(6, 0, -40), "lh_ads_swing": Vector3(12, -8, -24),
-		"rpm": 700.0, "mag": 30, "kick": 0.7},
+		"rpm": 700.0, "mag": 30, "kick": 0.78},
 	{"name": "M9刺刀", "path": "", "scale": 1.0, "rot_y": 0.0, "knife": true,
 		"off": Vector3(0, 0, 0), "sight_y": 0.0, "lh_z": -0.20,
 		"ads": Vector3(0.12, -0.14, -0.36), "ads_fov": 75.0, "ads_scale": 1.0,
@@ -885,11 +891,60 @@ func _swing_knife() -> void:
 			collider.get_meta("target_pivot").down_t = 2.2
 		_spawn_impact(hit.position)
 
+var akm_parts: Node3D
+func _build_akm_parts() -> void:
+	# AKM 化:加长枪管+斜口制退器+木色护木/木托(Ayush 整套时叠加延长,GDQuest 时罩住短护木)
+	if akm_parts:
+		akm_parts.queue_free()
+	akm_parts = Node3D.new()
+	gun_root.add_child(akm_parts)
+	var wood := Color(0.34, 0.18, 0.08)
+	var wood2 := Color(0.42, 0.23, 0.10)
+	var steel := Color(0.08, 0.085, 0.09)
+	# 长枪管
+	var barrel := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.011
+	bc.bottom_radius = 0.013
+	bc.height = 0.42
+	bc.material = _mat(steel, 0.45, 0.7)
+	barrel.mesh = bc
+	barrel.position = Vector3(0, 0.055, -0.66)
+	barrel.rotation_degrees = Vector3(90, 0, 0)
+	akm_parts.add_child(barrel)
+	# 斜口制退器
+	var brake := MeshInstance3D.new()
+	var brc := CylinderMesh.new()
+	brc.top_radius = 0.017
+	brc.bottom_radius = 0.015
+	brc.height = 0.07
+	brc.material = _mat(steel, 0.4, 0.7)
+	brake.mesh = brc
+	brake.position = Vector3(0, 0.055, -0.89)
+	brake.rotation_degrees = Vector3(90, 0, 18)
+	akm_parts.add_child(brake)
+	# 准星座
+	_box(akm_parts, Vector3(0, 0.085, -0.80), Vector3(0.012, 0.05, 0.02), steel, false)
+	# 木护木(上下两段+散热槽感)
+	_box(akm_parts, Vector3(0, 0.005, -0.34), Vector3(0.055, 0.075, 0.30), wood, false)
+	_box(akm_parts, Vector3(0, 0.055, -0.34), Vector3(0.045, 0.035, 0.28), wood2, false)
+	for i in 3:
+		_box(akm_parts, Vector3(0, 0.005, -0.42 + i * 0.08), Vector3(0.058, 0.02, 0.018), wood2, false)
+	# 木枪托
+	var stock := _box(akm_parts, Vector3(0, -0.045, 0.30), Vector3(0.045, 0.11, 0.34), wood, false)
+	stock.rotation_degrees = Vector3(7, 0, 0)
+	_box(akm_parts, Vector3(0, -0.075, 0.46), Vector3(0.048, 0.13, 0.03), steel, false)
+	for mi in akm_parts.find_children("*", "MeshInstance3D", true, false):
+		mi.layers = 2
+
 func _equip_gun(idx: int) -> void:
 	reload_gen += 1  # 切枪取消未播完的换弹音效段
 	gun_idx = wrapi(idx, 0, GUNS.size())
 	if gun_model:
 		gun_model.queue_free()
+	if akm_parts:
+		akm_parts.queue_free()
+		akm_parts = null
 	knife_root = null
 	swing_t = 0.0
 	var cfg: Dictionary = GUNS[gun_idx]
@@ -918,6 +973,8 @@ func _equip_gun(idx: int) -> void:
 				mi.layers = 2
 	for mi in gun_model.find_children("*", "MeshInstance3D", true, false):
 		mi.layers = 2
+	if gun_idx == 2:
+		_build_akm_parts()
 	gun_model.visible = cfg.get("knife", false) or not (hand_model == 1 and gun_idx == 2)
 	_apply_hand_visibility()
 	muzzle.position = Vector3(0, float(cfg.sight_y) - 0.02, -0.72)
@@ -2707,7 +2764,7 @@ func _play_shot_sound() -> void:
 		shot_player = AudioStreamPlayer.new()
 		add_child(shot_player)
 	shot_player.stop()
-	if gun_idx == 2:
+	if gun_idx == 2 or gun_idx == 3:
 		shot_player.stream = _recorded_stream("ak_shot")  # AK 录制单发
 		shot_player.volume_db = -4.0 + linear_to_db(maxf(master_volume, 0.001))
 		shot_player.pitch_scale = randf_range(0.98, 1.02)
@@ -2727,7 +2784,7 @@ func _play_reload_sounds() -> void:
 	# SCAR/AUG 无录制换弹音,用合成三段同样的时间点。
 	reload_gen += 1
 	var gen := reload_gen
-	var is_ak := gun_idx == 2
+	var is_ak := gun_idx == 2 or gun_idx == 3
 	var stages := [
 		[0.22, "ak_reload_out", "mag_out"],
 		[1.35, "ak_reload_in", "mag_in"],
@@ -2805,7 +2862,7 @@ func _run_capture() -> void:
 		await get_tree().create_timer(0.5).timeout
 	if shot_mode == "knife" or shot_mode == "knifeswing":
 		hand_model = 0
-		_equip_gun(3)
+		_equip_gun(4)
 		_apply_hand_visibility()
 		await get_tree().create_timer(0.5).timeout
 		if shot_mode == "knifeswing":
@@ -3272,8 +3329,8 @@ func _key_test() -> void:
 	var sp_ads := _spread_for(4.2, true, 1.0, 0.0)
 	if not (sp_stand < sp_walk and sp_walk < sp_jump and sp_ads < sp_stand * 0.5):
 		fails.append("spread states stand=%.4f walk=%.4f jump=%.4f ads=%.4f" % [sp_stand, sp_walk, sp_jump, sp_ads])
-	_equip_gun(3)
-	if gun_idx != 3 or knife_root == null:
+	_equip_gun(4)
+	if gun_idx != 4 or knife_root == null:
 		fails.append("knife equip failed")
 	_swing_knife()
 	if swing_t <= 0.0:
