@@ -1,6 +1,6 @@
 extends Node3D
-## 移动模拟器 MoveSim 0.1.15
-## 0.1.15: 四枪 SCAR/AUG/AKM(长枪管木护木)/AKS-74U(短枪管保留)+刀;后坐力 AKM最大 74U次之 SCAR居中 AUG最小
+## 移动模拟器 MoveSim 0.1.17
+## 0.1.17: 脚步音效重上,每种7-8段不同步段随机不重复;0.1.16: 四枪 SCAR/AUG/AKM(长枪管木护木)/AKS-74U(短枪管保留)+刀;后坐力 AKM最大 74U次之 SCAR居中 AUG最小
 ## 0.1.14: 逐枪瞄具按参考 SCAR开放式红点/AUG四倍大圆镜筒十字红点/AK机瞄左手扶护木
 ## 0.1.13: AK开镜按和平精英参考(机匣导轨下中延伸/照门大准星居中,Ayush整套开镜不再藏枪),袖子缩小,后坐力加强(枪口上跳+相机上抬连发累积停火回正)
 ## 0.1.12: 持刀姿态重做(对标暗区式右手握柄+刀身左前斜出)
@@ -10,7 +10,7 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.15"
+const VERSION := "0.1.17"
 
 # ---------- 数据驱动武器表 ----------
 # lh_swing / lh_ads_swing: 左上臂额外旋转(度),按枪调左手扶护木(Grok 版合并)
@@ -893,13 +893,11 @@ func _swing_knife() -> void:
 
 var akm_parts: Node3D
 func _build_akm_parts() -> void:
-	# AKM 化:加长枪管+斜口制退器+木色护木/木托(Ayush 整套时叠加延长,GDQuest 时罩住短护木)
+	# AKM 化:只加长枪管+斜口制退器+准星座,不加木方块;原模型材质加暖木色调
 	if akm_parts:
 		akm_parts.queue_free()
 	akm_parts = Node3D.new()
 	gun_root.add_child(akm_parts)
-	var wood := Color(0.34, 0.18, 0.08)
-	var wood2 := Color(0.42, 0.23, 0.10)
 	var steel := Color(0.08, 0.085, 0.09)
 	# 长枪管
 	var barrel := MeshInstance3D.new()
@@ -925,15 +923,14 @@ func _build_akm_parts() -> void:
 	akm_parts.add_child(brake)
 	# 准星座
 	_box(akm_parts, Vector3(0, 0.085, -0.80), Vector3(0.012, 0.05, 0.02), steel, false)
-	# 木护木(上下两段+散热槽感)
-	_box(akm_parts, Vector3(0, 0.005, -0.34), Vector3(0.055, 0.075, 0.30), wood, false)
-	_box(akm_parts, Vector3(0, 0.055, -0.34), Vector3(0.045, 0.035, 0.28), wood2, false)
-	for i in 3:
-		_box(akm_parts, Vector3(0, 0.005, -0.42 + i * 0.08), Vector3(0.058, 0.02, 0.018), wood2, false)
-	# 木枪托
-	var stock := _box(akm_parts, Vector3(0, -0.045, 0.30), Vector3(0.045, 0.11, 0.34), wood, false)
-	stock.rotation_degrees = Vector3(7, 0, 0)
-	_box(akm_parts, Vector3(0, -0.075, 0.46), Vector3(0.048, 0.13, 0.03), steel, false)
+	# 原枪模材质暖木色调(保留贴图,不叠方块护木/枪托)
+	if gun_model:
+		for mi in gun_model.find_children("*", "MeshInstance3D", true, false):
+			var m: Material = mi.get_active_material(0)
+			if m is StandardMaterial3D:
+				var dup: StandardMaterial3D = m.duplicate()
+				dup.albedo_color = Color(1.25, 0.88, 0.62)
+				mi.material_override = dup
 	for mi in akm_parts.find_children("*", "MeshInstance3D", true, false):
 		mi.layers = 2
 
@@ -1339,18 +1336,33 @@ func _draw_iron_sight(c: Vector2, vp: Vector2, a: float) -> void:
 
 
 func _draw_reddot(c: Vector2, vp: Vector2, a: float) -> void:
-	# 开放式红点:方框镜框+红点居中+下方镜座连导轨,周围全可见
+	# 开放式红点(借鉴 godot-reflex-sight 视差思路自研):细圆角框+透明镜片微反光+小亮红点+镜座贴导轨
 	var u := vp.y / 720.0
-	var w := 150.0 * u
-	var h := 170.0 * u
-	var frame := Rect2(c - Vector2(w, h) * 0.5, Vector2(w, h))
-	hud.draw_rect(frame, Color(0.05, 0.055, 0.06, 0.35 * a), false, 16.0 * u)
-	hud.draw_rect(frame.grow(-10.0 * u), Color(0.45, 0.85, 0.90, 0.10 * a), false, 3.0 * u)
-	hud.draw_arc(c + Vector2(-w * 0.28, -h * 0.28), 34.0 * u, PI * 0.9, PI * 1.45, 20, Color(0.85, 0.95, 1.0, 0.35 * a), 7.0 * u)
-	# 镜座:框下收窄连到机匣导轨
-	hud.draw_colored_polygon(PackedVector2Array([c + Vector2(-34, h * 0.5) * u, c + Vector2(34, h * 0.5) * u, c + Vector2(20, h * 0.5 + 46) * u, c + Vector2(-20, h * 0.5 + 46) * u]), Color(0.05, 0.055, 0.06, 0.95 * a))
-	hud.draw_circle(c, 7.0 * u, Color(1, 0.1, 0.06, 0.35 * a))
-	hud.draw_circle(c, 4.0 * u, Color(1, 0.12, 0.08, 0.98 * a))
+	var w := 156.0 * u
+	var h := 138.0 * u
+	var top := c.y - h * 0.5
+	# 镜片:极淡青色透明+斜向反光带
+	hud.draw_rect(Rect2(c - Vector2(w, h) * 0.42, Vector2(w, h) * 0.84), Color(0.55, 0.85, 0.9, 0.05 * a))
+	hud.draw_colored_polygon(PackedVector2Array([c + Vector2(-w*0.30, -h*0.40), c + Vector2(-w*0.05, -h*0.40), c + Vector2(-w*0.32, h*0.40), c + Vector2(-w*0.42, h*0.40)]), Color(0.9, 0.97, 1.0, 0.07 * a))
+	# 细框:上下横梁+两侧立柱,圆角用弧补
+	var fc := Color(0.04, 0.045, 0.05, 0.96 * a)
+	hud.draw_line(c + Vector2(-w*0.5, -h*0.5), c + Vector2(w*0.5, -h*0.5), fc, 9.0 * u)
+	hud.draw_line(c + Vector2(-w*0.5, h*0.5), c + Vector2(w*0.5, h*0.5), fc, 11.0 * u)
+	hud.draw_line(c + Vector2(-w*0.5, -h*0.5), c + Vector2(-w*0.5, h*0.5), fc, 8.0 * u)
+	hud.draw_line(c + Vector2(w*0.5, -h*0.5), c + Vector2(w*0.5, h*0.5), fc, 8.0 * u)
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			hud.draw_circle(c + Vector2(sx * w * 0.5, sy * h * 0.5), 5.0 * u, fc)
+	# 框内缘高光
+	hud.draw_rect(Rect2(c - Vector2(w, h) * 0.44, Vector2(w, h) * 0.88), Color(0.6, 0.65, 0.68, 0.35 * a), false, 1.5 * u)
+	# 镜座+旋钮
+	hud.draw_colored_polygon(PackedVector2Array([c + Vector2(-30, h*0.5) * u, c + Vector2(30, h*0.5) * u, c + Vector2(18, h*0.5 + 52) * u, c + Vector2(-18, h*0.5 + 52) * u]), fc)
+	hud.draw_circle(c + Vector2(w * 0.5 + 10 * u, h * 0.28), 11.0 * u, fc)
+	hud.draw_circle(c + Vector2(w * 0.5 + 10 * u, h * 0.28), 5.0 * u, Color(0.35, 0.37, 0.4, 0.9 * a))
+	# 红点:小而亮+光晕
+	hud.draw_circle(c, 8.0 * u, Color(1, 0.08, 0.05, 0.18 * a))
+	hud.draw_circle(c, 3.2 * u, Color(1, 0.15, 0.1, 1.0 * a))
+	hud.draw_circle(c, 1.4 * u, Color(1, 0.75, 0.7, 1.0 * a))
 
 func _draw_hud() -> void:
 	var vp := hud.size
@@ -2338,12 +2350,12 @@ func _physics_process(delta: float) -> void:
 	var st := sprint_t * sprint_t * (3.0 - 2.0 * sprint_t)
 	var sprint_pos := Vector3(0.14, -0.38, -0.40) if cfg.get("knife", false) else Vector3(0.20, -0.42, -0.48)
 	gpos = gpos.lerp(sprint_pos, st)
-	gpos += Vector3(sway_pos.x + bob_x * 1.1, sway_pos.y + bob_y * 1.15 + breathe * 1.6 + recoil * 0.022, recoil * 0.10)
+	gpos += Vector3(sway_pos.x + bob_x * 1.1, sway_pos.y + bob_y * 1.15 + breathe * 1.6 + recoil * 0.008, recoil * 0.032)
 	gpos.y += sin(bob_phase * 2.0) * 0.028 * st * bob_amt
 	gpos.x += cos(bob_phase) * 0.022 * st * bob_amt
 	gun_root.position = gpos
 	gun_root.rotation = Vector3(
-		sway_rot.x + recoil * 0.16 - st * 0.42 + sin(bob_phase * 2.0) * 0.025 * bob_amt * sw,
+		sway_rot.x + recoil * 0.07 - st * 0.42 + sin(bob_phase * 2.0) * 0.025 * bob_amt * sw,
 		sway_rot.y + st * 0.55 + cos(bob_phase) * 0.025 * bob_amt * sw,
 		sway_rot.y * 0.45 + st * 0.28 + cos(bob_phase) * 0.035 * bob_amt * sw)
 	if switch_t > 0.0:
@@ -2572,7 +2584,7 @@ func _shoot() -> void:
 	bloom = minf(bloom + 0.0045, 0.030)
 	# 后坐力:上跳 + 随机横跳,开镜时减小
 	var rk := float(cfg.kick) * lerpf(1.0, 0.6, ads_t)
-	recoil_cam = minf(recoil_cam + 0.020 * rk, 0.14)
+	recoil_cam = minf(recoil_cam + 0.026 * rk, 0.16)
 	recoil_cam_y = clampf(recoil_cam_y + randf_range(-1.0, 1.0) * 0.006 * rk, -0.05, 0.05)
 	pitch = clampf(pitch + 0.004 * rk, -1.45, 1.45)  # 少量永久上抬,主要靠 recoil_cam 回正
 	flash_light.light_energy = 1.7
@@ -2705,6 +2717,7 @@ func _synth_stream(key: String) -> AudioStreamWAV:
 
 func _play_sfx(key: String, vol_db := -6.0, pitch := 1.0) -> void:
 	var p := AudioStreamPlayer.new()
+	p.max_polyphony = 8
 	p.stream = _synth_stream(key)
 	p.volume_db = vol_db + linear_to_db(maxf(master_volume, 0.001))
 	p.pitch_scale = pitch * randf_range(0.97, 1.03)
@@ -2721,12 +2734,34 @@ const RECORDED := {
 	"ak_reload_bolt": "res://assets/audio/ak_reload_bolt.ogg",
 	"step_iron_run1": "res://assets/audio/step_iron_run1.ogg",
 	"step_iron_run2": "res://assets/audio/step_iron_run2.ogg",
+	"step_iron_run3": "res://assets/audio/step_iron_run3.ogg",
+	"step_iron_run4": "res://assets/audio/step_iron_run4.ogg",
+	"step_iron_run5": "res://assets/audio/step_iron_run5.ogg",
+	"step_iron_run6": "res://assets/audio/step_iron_run6.ogg",
+	"step_iron_run7": "res://assets/audio/step_iron_run7.ogg",
+	"step_iron_run8": "res://assets/audio/step_iron_run8.ogg",
 	"step_cement_run1": "res://assets/audio/step_cement_run1.ogg",
 	"step_cement_run2": "res://assets/audio/step_cement_run2.ogg",
+	"step_cement_run3": "res://assets/audio/step_cement_run3.ogg",
+	"step_cement_run4": "res://assets/audio/step_cement_run4.ogg",
+	"step_cement_run5": "res://assets/audio/step_cement_run5.ogg",
+	"step_cement_run6": "res://assets/audio/step_cement_run6.ogg",
+	"step_cement_run7": "res://assets/audio/step_cement_run7.ogg",
+	"step_cement_run8": "res://assets/audio/step_cement_run8.ogg",
 	"step_iron_walk1": "res://assets/audio/step_iron_walk1.ogg",
 	"step_iron_walk2": "res://assets/audio/step_iron_walk2.ogg",
+	"step_iron_walk3": "res://assets/audio/step_iron_walk3.ogg",
+	"step_iron_walk4": "res://assets/audio/step_iron_walk4.ogg",
+	"step_iron_walk5": "res://assets/audio/step_iron_walk5.ogg",
+	"step_iron_walk6": "res://assets/audio/step_iron_walk6.ogg",
+	"step_iron_walk7": "res://assets/audio/step_iron_walk7.ogg",
 	"step_cement_walk1": "res://assets/audio/step_cement_walk1.ogg",
 	"step_cement_walk2": "res://assets/audio/step_cement_walk2.ogg",
+	"step_cement_walk3": "res://assets/audio/step_cement_walk3.ogg",
+	"step_cement_walk4": "res://assets/audio/step_cement_walk4.ogg",
+	"step_cement_walk5": "res://assets/audio/step_cement_walk5.ogg",
+	"step_cement_walk6": "res://assets/audio/step_cement_walk6.ogg",
+	"step_cement_walk7": "res://assets/audio/step_cement_walk7.ogg",
 	"ambient": "res://assets/audio/ambient.ogg",
 }
 var _recorded_cache := {}
@@ -2737,6 +2772,7 @@ func _recorded_stream(key: String) -> AudioStream:
 
 func _play_recorded(key: String, vol_db := -6.0, pitch := 1.0) -> void:
 	var p := AudioStreamPlayer.new()
+	p.max_polyphony = 8
 	p.stream = _recorded_stream(key)
 	p.volume_db = vol_db + linear_to_db(maxf(master_volume, 0.001))
 	p.pitch_scale = pitch
@@ -2746,7 +2782,7 @@ func _play_recorded(key: String, vol_db := -6.0, pitch := 1.0) -> void:
 
 func _apply_volume() -> void:
 	if ambient_player:
-		ambient_player.volume_db = -24.0 + linear_to_db(maxf(master_volume, 0.001))
+		ambient_player.volume_db = -30.0 + linear_to_db(maxf(master_volume, 0.001))
 
 func _start_ambient() -> void:
 	# 环境底噪循环:低音量垫底,不抢枪声
@@ -2762,6 +2798,7 @@ func _play_shot_sound() -> void:
 	# 一枪一声:专用播放器,新一发先停上一发尾巴,连发按射速逐发清晰不糊
 	if shot_player == null:
 		shot_player = AudioStreamPlayer.new()
+		shot_player.max_polyphony = 4
 		add_child(shot_player)
 	shot_player.stop()
 	if gun_idx == 2 or gun_idx == 3:
@@ -2816,9 +2853,13 @@ func _update_footsteps(delta: float, moving: bool, sprinting: bool) -> void:
 		var vol := -13.0 if sprinting else (-17.0 if stance == 0 else -23.0)
 		var mat := "iron" if player.global_position.x >= 0.0 else "cement"
 		var kind := "run" if sprinting else "walk"
-		_play_recorded("step_%s_%s%d" % [mat, kind, step_idx % 2 + 1], vol,
-			randf_range(0.94, 1.06))
-		step_idx += 1
+		var cnt := 8 if kind == "run" else 7
+		var pick := randi() % cnt + 1
+		if pick == step_idx:
+			pick = pick % cnt + 1
+		step_idx = pick
+		_play_recorded("step_%s_%s%d" % [mat, kind, pick], vol,
+			randf_range(0.92, 1.08))
 
 # ================= 截图 / 模拟三指测试(桌面验证用) =================
 func _run_capture() -> void:
