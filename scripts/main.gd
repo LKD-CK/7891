@@ -1,12 +1,13 @@
 extends Node3D
-## 移动模拟器 MoveSim 0.1.10
+## 移动模拟器 MoveSim 0.1.12
+## 0.1.12: 持刀姿态重做(对标暗区式右手握柄+刀身左前斜出)
 ## 0.1.10(手模): 手模位置/比例/左手姿态/开镜缩放重调,减少穿模与巨手
 ## 0.1.10: 疾跑持枪改为标准 FPS 姿态(枪适度下沉+枪口略朝左前下,不再横置右半屏)
 ## 0.1.9: 合并左手按枪数据驱动(lh_swing/lh_ads_swing/疾跑收手),开镜隐手臂/枪缩小后移/Ayush 缩小
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.10"
+const VERSION := "0.1.12"
 
 # ---------- 数据驱动武器表 ----------
 # lh_swing / lh_ads_swing: 左上臂额外旋转(度),按枪调左手扶护木(Grok 版合并)
@@ -27,9 +28,9 @@ const GUNS := [
 		"lh_swing": Vector3(6, 0, -40), "lh_ads_swing": Vector3(12, -8, -24),
 		"rpm": 700.0, "mag": 30, "kick": 0.7},
 	{"name": "M9刺刀", "path": "", "scale": 1.0, "rot_y": 0.0, "knife": true,
-		"off": Vector3(0, 0, 0), "sight_y": 0.0, "lh_z": -0.27,
-		"ads": Vector3(0.16, -0.18, -0.40), "ads_fov": 75.0, "ads_scale": 1.05,
-		"lh_swing": Vector3(0, 0, -28), "lh_ads_swing": Vector3(0, 0, -28),
+		"off": Vector3(0, 0, 0), "sight_y": 0.0, "lh_z": -0.20,
+		"ads": Vector3(0.12, -0.14, -0.36), "ads_fov": 75.0, "ads_scale": 1.0,
+		"lh_swing": Vector3(-8, 25, -12), "lh_ads_swing": Vector3(-8, 25, -12),
 		"rpm": 130.0, "mag": 0, "kick": 0.0},
 ]
 
@@ -696,13 +697,16 @@ func _apply_left_arm_swing() -> void:
 		return
 	if gdquest_anim:
 		gdquest_anim.advance(get_physics_process_delta_time())
-	# 按枪数据驱动左手扶护木;开镜收一点、疾跑再回收,避免硬拧成坨
+	# 按枪/刀数据驱动左臂;持刀时左手前伸开掌(参考暗区),不按扶护木拧
 	var cfg: Dictionary = GUNS[gun_idx]
 	var hip_sw: Vector3 = cfg.get("lh_swing", Vector3(0, 0, -38))
 	var ads_sw: Vector3 = cfg.get("lh_ads_swing", hip_sw)
 	var ae := ads_t * ads_t * (3.0 - 2.0 * ads_t)
 	var deg: Vector3 = hip_sw.lerp(ads_sw, ae)
-	deg = deg.lerp(Vector3(8, 6, -14), sprint_t)  # 疾跑轻回收,别夸张
+	if cfg.get("knife", false):
+		deg = Vector3(-10, 28, -8)  # 持刀:左臂略前伸、外展
+	else:
+		deg = deg.lerp(Vector3(8, 6, -14), sprint_t)
 	var q := Quaternion(Vector3.RIGHT, deg_to_rad(deg.x)) * Quaternion(Vector3.UP, deg_to_rad(deg.y)) * Quaternion(Vector3.BACK, deg_to_rad(deg.z))
 	gdquest_skel.set_bone_pose_rotation(left_arm_bone, gdquest_skel.get_bone_pose_rotation(left_arm_bone) * q)
 
@@ -748,19 +752,21 @@ func _knife_part(parent: Node3D, mesh: Mesh, pos: Vector3, rot := Vector3.ZERO) 
 
 func _build_m9_knife() -> Node3D:
 	knife_root = Node3D.new()
-	knife_root.position = Vector3(0.01, -0.11, -0.20)
-	knife_root.scale = Vector3.ONE * 1.18
-	knife_root.rotation_degrees = Vector3(-18, -58, 24)
-	# CC0 刺刀模型(Quaternius bayonet,经 Touhid-HZ/shooter-asset-library,CC0 无需署名)
+	# 对标暗区持刀:刀在画面中下,柄靠右、刃向左前斜出,右手握柄区
+	knife_root.position = Vector3(0.08, -0.14, -0.28)
+	knife_root.scale = Vector3.ONE * 1.55
+	knife_root.rotation_degrees = Vector3(8, -105, 12)
+	# CC0 刺刀模型优先;有模型就不再叠程序零件,避免双刀糊在一起
 	var bscene := load("res://assets/models/cc0/bayonet.glb") as PackedScene
 	if bscene:
 		var bayo := bscene.instantiate() as Node3D
-		bayo.scale = Vector3.ONE * 0.36
-		bayo.rotation_degrees = Vector3(0, 90, 0)  # 模型长轴 +X 转到 -Z 指向前方
-		bayo.position = Vector3(0, 0.005, 0.015)
+		bayo.scale = Vector3.ONE * 0.42
+		bayo.rotation_degrees = Vector3(0, 90, 0)  # 长轴转向持刀朝向
+		bayo.position = Vector3(0, 0.0, 0.0)
 		knife_root.add_child(bayo)
 		for mi in bayo.find_children("*", "MeshInstance3D", true, false):
 			mi.layers = 2
+		return knife_root
 	var steel := _mat(Color(0.62, 0.66, 0.70), 0.28, 0.92)
 	var steel_dark := _mat(Color(0.30, 0.33, 0.36), 0.38, 0.88)
 	var edge_mat := _mat(Color(0.88, 0.92, 0.96), 0.16, 0.95)
@@ -2212,10 +2218,20 @@ func _physics_process(delta: float) -> void:
 	# 光学瞄具开镜仍藏枪+手(只留镜片);机瞄保留枪身与手
 	gun_root.visible = not (optic_now and ads_t > 0.55)
 	var show_hands := ads_t < (0.92 if not optic_now else 0.55)
+	var is_knife_now: bool = GUNS[gun_idx].get("knife", false)
 	if gdquest_root:
-		gdquest_root.visible = (hand_model == 0 or GUNS[gun_idx].get("knife", false) or (hand_model == 1 and gun_idx != 2)) and show_hands
+		gdquest_root.visible = (hand_model == 0 or is_knife_now or (hand_model == 1 and gun_idx != 2)) and show_hands
+		# 持刀时手臂略右移、略抬,让右手对齐刀柄区、左手更靠画面左侧
+		if is_knife_now:
+			gdquest_root.position = Vector3(0.02, -0.02, -0.04)
+			gdquest_root.rotation_degrees = Vector3(6, -8, 0)
+			gdquest_root.scale = Vector3.ONE * 0.38
+		else:
+			gdquest_root.position = Vector3(0.04, -0.028, -0.06)
+			gdquest_root.rotation_degrees = Vector3(4, 0, 0)
+			gdquest_root.scale = Vector3.ONE * 0.36
 	if ayush_root:
-		ayush_root.visible = hand_model == 1 and gun_idx == 2 and show_hands and not GUNS[gun_idx].get("knife", false)
+		ayush_root.visible = hand_model == 1 and gun_idx == 2 and show_hands and not is_knife_now
 	_update_scope(optic_now)
 
 	# ---- 枪身惯性滞后 sway ----
@@ -2233,13 +2249,15 @@ func _physics_process(delta: float) -> void:
 
 	var cfg: Dictionary = GUNS[gun_idx]
 	# 腰射:枪托分界往后全部裁出画面外,只露主枪身向前+手,前臂从下边缘伸入
-	var hip_pos := Vector3(0.17, -0.19, -0.50)
+	# 持刀单独 hip:整组靠下、略右,给刀身留出左前空间(对标暗区)
+	var hip_pos := Vector3(0.10, -0.22, -0.42) if cfg.get("knife", false) else Vector3(0.17, -0.19, -0.50)
 	var ads_pos: Vector3 = cfg.ads
 	var gpos := hip_pos.lerp(ads_pos, ads_t)
 	# 疾跑:标准 FPS 持枪——适度下沉、略收,枪口朝左前下方;不横置右半屏、也不整枪出屏
 	sprint_t = move_toward(sprint_t, 1.0 if sprinting else 0.0, delta * 5.5)
 	var st := sprint_t * sprint_t * (3.0 - 2.0 * sprint_t)
-	gpos = gpos.lerp(Vector3(0.20, -0.42, -0.48), st)
+	var sprint_pos := Vector3(0.14, -0.38, -0.40) if cfg.get("knife", false) else Vector3(0.20, -0.42, -0.48)
+	gpos = gpos.lerp(sprint_pos, st)
 	gpos += Vector3(sway_pos.x + bob_x * 1.1, sway_pos.y + bob_y * 1.15 + breathe * 1.6, recoil * 0.05)
 	gpos.y += sin(bob_phase * 2.0) * 0.028 * st * bob_amt
 	gpos.x += cos(bob_phase) * 0.022 * st * bob_amt
@@ -2263,8 +2281,9 @@ func _physics_process(delta: float) -> void:
 		swing_t = maxf(swing_t - delta, 0.0)
 		var sp := 1.0 - swing_t / swing_total
 		var arc := sin(sp * PI)
-		gun_root.position += Vector3(-0.30 * arc, 0.10 * arc - 0.16 * sp * sp, -0.22 * arc)
-		gun_root.rotation += Vector3(-0.55 * arc, -1.15 * arc, 0.85 * arc)
+		# 横斩为主:从右下扫向左前,再回中
+		gun_root.position += Vector3(-0.22 * arc, 0.06 * arc - 0.08 * sp * sp, -0.12 * arc)
+		gun_root.rotation += Vector3(-0.25 * arc, -0.95 * arc, 0.35 * arc)
 	if reloading > 0.0:
 		reloading -= delta
 		var rt := clampf(1.0 - reloading / reload_total, 0.0, 1.0)
