@@ -1,5 +1,6 @@
 extends Node3D
-## 移动模拟器 MoveSim 0.1.13
+## 移动模拟器 MoveSim 0.1.14
+## 0.1.14: 逐枪瞄具按参考 SCAR开放式红点/AUG四倍大圆镜筒十字红点/AK机瞄左手扶护木
 ## 0.1.13: AK开镜按和平精英参考(机匣导轨下中延伸/照门大准星居中,Ayush整套开镜不再藏枪),袖子缩小,后坐力加强(枪口上跳+相机上抬连发累积停火回正)
 ## 0.1.12: 持刀姿态重做(对标暗区式右手握柄+刀身左前斜出)
 ## 0.1.10(手模): 手模位置/比例/左手姿态/开镜缩放重调,减少穿模与巨手
@@ -8,14 +9,14 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.13"
+const VERSION := "0.1.14"
 
 # ---------- 数据驱动武器表 ----------
 # lh_swing / lh_ads_swing: 左上臂额外旋转(度),按枪调左手扶护木(Grok 版合并)
 const GUNS := [
 	{"name": "SCAR-L", "path": "res://assets/models/scar/scar.glb", "scale": 0.0626, "rot_y": 0.0,
 		"off": Vector3(0, 0.02, -0.10), "sight_y": 0.085, "lh_z": -0.36,
-		"ads": Vector3(0.0, -0.070, -0.48), "ads_fov": 42.0, "optic": true, "ads_scale": 0.85,
+		"ads": Vector3(0.0, -0.155, -0.54), "ads_fov": 62.0, "reddot": true, "ads_scale": 0.82,
 		"lh_swing": Vector3(5, -6, -38), "lh_ads_swing": Vector3(10, -12, -22),
 		"rpm": 625.0, "mag": 30, "kick": 0.55},
 	{"name": "AUG A3", "path": "res://assets/models/aug/aug.glb", "scale": 0.093, "rot_y": 0.0,
@@ -1237,14 +1238,15 @@ func _draw_scope_detail(c: Vector2, r: float, a: float, vp: Vector2) -> void:
 		var sp := c + Vector2(cos(ang), sin(ang)) * (r + 2.0)
 		hud.draw_circle(sp, 6.0, Color(0.30, 0.32, 0.35, 0.95 * a))
 		hud.draw_line(sp + Vector2(-4, 0), sp + Vector2(4, 0), Color(0.06, 0.06, 0.07, a), 2.0)
-	hud.draw_string(font, c + Vector2(-24, r - 34), "3×", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.75, 0.78, 0.80, 0.9 * a))
+	hud.draw_string(font, c + Vector2(-24, r - 34), "4×", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.75, 0.78, 0.80, 0.9 * a))
 	# 镜片反光:左上弧形高光 + 右下淡青反光
 	hud.draw_arc(c, r - 42.0, PI * 0.92, PI * 1.42, 40, Color(0.85, 0.95, 1.0, 0.20 * a), 16.0)
 	hud.draw_arc(c, r - 58.0, PI * 0.05, PI * 0.38, 32, Color(0.45, 0.85, 0.90, 0.10 * a), 22.0)
 	# 精细分划:中心圈/密位横线刻度/下竖线密位点与数字
 	var rc := Color(0.05, 0.05, 0.05, 0.96 * a)
 	hud.draw_arc(c, 15.0, 0, TAU, 40, rc, 2.5)
-	hud.draw_circle(c, 2.2, rc)
+	hud.draw_circle(c, 4.5, Color(1, 0.12, 0.08, 0.98 * a))
+	hud.draw_line(c + Vector2(0, -r * 0.82), c + Vector2(0, -15), rc, 2.0)
 	hud.draw_line(c + Vector2(0, 15), c + Vector2(0, 150), rc, 2.5)
 	hud.draw_line(c + Vector2(-150, 0), c + Vector2(-22, 0), rc, 2.0)
 	hud.draw_line(c + Vector2(22, 0), c + Vector2(150, 0), rc, 2.0)
@@ -1279,17 +1281,33 @@ func _draw_iron_sight(c: Vector2, vp: Vector2, a: float) -> void:
 	hud.draw_arc(c + Vector2(0, 6 * u), 30 * u, PI * 1.15, PI * 1.55, 16, hi, 1.8 * u)
 
 
+func _draw_reddot(c: Vector2, vp: Vector2, a: float) -> void:
+	# 开放式红点:方框镜框+红点居中+下方镜座连导轨,周围全可见
+	var u := vp.y / 720.0
+	var w := 150.0 * u
+	var h := 170.0 * u
+	var frame := Rect2(c - Vector2(w, h) * 0.5, Vector2(w, h))
+	hud.draw_rect(frame, Color(0.05, 0.055, 0.06, 0.35 * a), false, 16.0 * u)
+	hud.draw_rect(frame.grow(-10.0 * u), Color(0.45, 0.85, 0.90, 0.10 * a), false, 3.0 * u)
+	hud.draw_arc(c + Vector2(-w * 0.28, -h * 0.28), 34.0 * u, PI * 0.9, PI * 1.45, 20, Color(0.85, 0.95, 1.0, 0.35 * a), 7.0 * u)
+	# 镜座:框下收窄连到机匣导轨
+	hud.draw_colored_polygon(PackedVector2Array([c + Vector2(-34, h * 0.5) * u, c + Vector2(34, h * 0.5) * u, c + Vector2(20, h * 0.5 + 46) * u, c + Vector2(-20, h * 0.5 + 46) * u]), Color(0.05, 0.055, 0.06, 0.95 * a))
+	hud.draw_circle(c, 7.0 * u, Color(1, 0.1, 0.06, 0.35 * a))
+	hud.draw_circle(c, 4.0 * u, Color(1, 0.12, 0.08, 0.98 * a))
+
 func _draw_hud() -> void:
 	var vp := hud.size
 	var c := vp * 0.5
 	# AUG 光学瞄具(0.1.7 精致化):厚实金属镜框/倒角高光/调节旋钮/镜片反光/精细分划,镜外周围可见
 	var optic: bool = GUNS[gun_idx].get("optic", false)
-	if optic and ads_t > 0.55:
+	if GUNS[gun_idx].get("reddot", false) and ads_t > 0.55:
+		_draw_reddot(c, vp, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0))
+	elif optic and ads_t > 0.55:
 		_draw_scope_detail(c, vp.y * 0.47, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0), vp)
 	elif ads_t > 0.55 and not GUNS[gun_idx].get("knife", false):
 		_draw_iron_sight(c, vp, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0))
 	# 准星(光学瞄具完全开镜时隐藏,用分划)
-	if not (optic and ads_t > 0.9):
+	if not (optic and ads_t > 0.9) and not (GUNS[gun_idx].get("reddot", false) and ads_t > 0.55):
 		var spread := (5.0 + _current_spread() * 620.0) * crosshair_size
 		var col: Color = CROSSHAIR_COLORS[crosshair_color_idx]
 		col.a = 0.95
@@ -2222,7 +2240,7 @@ func _physics_process(delta: float) -> void:
 	gun_root.scale = Vector3.ONE * lerpf(hip_sc, ads_sc, ads_t)
 	# 光学瞄具开镜仍藏枪+手(只留镜片);机瞄保留枪身与手
 	gun_root.visible = not (optic_now and ads_t > 0.55)
-	var show_hands := ads_t < (0.92 if not optic_now else 0.55)
+	var show_hands := true if not optic_now else ads_t < 0.55  # 机瞄/红点保留手扶护木
 	var is_knife_now: bool = GUNS[gun_idx].get("knife", false)
 	if gdquest_root:
 		gdquest_root.visible = (hand_model == 0 or is_knife_now or (hand_model == 1 and gun_idx != 2)) and show_hands
