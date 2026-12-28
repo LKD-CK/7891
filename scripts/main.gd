@@ -1,5 +1,5 @@
 extends Node3D
-## 移动模拟器 MoveSim2 0.1.21(独立包 com.lk.movesim2,不覆盖旧版 com.lk.movesim)
+## 移动模拟器 MoveSim2 0.1.22(独立包 com.lk.movesim2,不覆盖旧版 com.lk.movesim)
 ## 0.1.21: 枪+手模换 Project A2B 免费 Core Pack(Vanguard红点/Mongrel四倍ACOG/AK-47机瞄+M9刀,机器人双臂)
 ## 动画用 A2B 自带 JSON clips(equip/idle/fire/reload/inspect/unequip),双手按 grip/support socket 定位+每枪手指姿态
 ## 疾跑持枪套用旧版姿势逻辑;后续背包/搜索/改枪分阶段加进本新版,不在本次
@@ -14,25 +14,25 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.21"
+const VERSION := "0.1.22"
 
 # ---------- 数据驱动武器表 ----------
 # A2B 坐标:+Z 枪口 +X 枪左;eye/attach_pos/muzzle 为 A2B 空间,ads 为 gun_root 空间
 const GUNS := [
-	{"name": "Vanguard", "id": "vanguard", "path": "res://assets/models/a2b/vanguard.glb",
+	{"name": "HK416", "id": "vanguard", "path": "res://assets/models/a2b/vanguard.glb",
 		"attach": "res://assets/models/a2b/red_dot.glb", "attach_pos": Vector3(0, 0.026, -0.11),
 		"eye": Vector3(0, 0.05, -0.283), "muzzle": Vector3(0, 0, 0.362),
-		"ads": Vector3(0.0, -0.046, -0.20), "ads_fov": 52.0, "reddot": true, "ads_scale": 0.92,
+		"ads": Vector3(0.0, -0.049, -0.22), "ads_fov": 52.0, "reddot": true, "ads_scale": 0.98,
 		"rpm": 750.0, "mag": 30, "kick": 0.50, "reload": 2.3},
 	{"name": "Mongrel", "id": "mongrel", "path": "res://assets/models/a2b/mongrel.glb",
 		"attach": "res://assets/models/a2b/acog.glb", "attach_pos": Vector3(0, 0.038, -0.118),
 		"eye": Vector3(0, 0.068, -0.243), "muzzle": Vector3(0, 0, 0.396),
-		"ads": Vector3(0.0, -0.063, -0.16), "ads_fov": 38.0, "optic": true, "ads_scale": 0.92,
+		"ads": Vector3(0.0, -0.063, -0.24), "ads_fov": 38.0, "optic": true, "ads_scale": 1.0,
 		"rpm": 640.0, "mag": 30, "kick": 0.38, "reload": 2.45},
 	{"name": "AK-47", "id": "ak47", "path": "res://assets/models/a2b/ak47.glb",
 		"attach": "", "attach_pos": Vector3.ZERO,
 		"eye": Vector3(0, 0.054, -0.20), "muzzle": Vector3(0, 0, 0.402),
-		"ads": Vector3(0.0, -0.050, -0.12), "ads_fov": 48.0, "ads_scale": 0.92,
+		"ads": Vector3(0.0, -0.045, -0.34), "ads_fov": 48.0, "ads_scale": 0.85, "hip_scale": 0.92, "hip_pos": Vector3(0.16, -0.16, -0.80),
 		"rpm": 600.0, "mag": 30, "kick": 0.78, "reload": 2.4},
 	{"name": "M9刺刀", "id": "knife", "path": "", "knife": true,
 		"ads": Vector3(0.12, -0.14, -0.36), "ads_fov": 75.0, "ads_scale": 0.92,
@@ -579,6 +579,7 @@ func _build_a2b_arms() -> void:
 		return
 	arms_root = scene.instantiate() as Node3D
 	arms_root.rotation_degrees = Vector3(0, 180, 0)  # A2B 朝向 +Z -> 相机 -Z
+	arms_root.scale = Vector3.ONE * 1.16  # 手/前臂放大,腰射开镜都要明确可见
 	gun_root.add_child(arms_root)
 	for nm in ["upper_arm_l", "forearm_l", "hand_l", "upper_arm_r", "forearm_r", "hand_r"]:
 		arm_nodes[nm] = arms_root.find_child(nm, true, false)
@@ -609,10 +610,26 @@ func _build_a2b_arms() -> void:
 	for mi in arms_root.find_children("*", "MeshInstance3D", true, false):
 		# 肩甲/上臂装甲在第一人称会变成两块巨板挡屏,只留前臂+手从下边缘伸入
 		if "pauldron" in mi.name or "upper_arm" in mi.name:
-			mi.visible = false
+			# 不能 visible=false:会连带隐藏子节点前臂+手(手模看不见的真因);改全透明
+			mi.transparency = 1.0
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.layers = 2
 		mi.extra_cull_margin = 16384.0
 		mi.custom_aabb = AABB(Vector3(-3, -3, -3), Vector3(6, 6, 6))
+		# 机器人手模偏暗易与枪身糊在一起:复制材质加轻微自发光+边缘光,轮廓可读
+		if mi.mesh and mi.mesh.get_surface_count() > 0:
+			var base_mat: Material = mi.mesh.surface_get_material(0)
+			if base_mat is StandardMaterial3D:
+				var m := (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				m.emission_enabled = true
+				m.emission = Color(0.30, 0.34, 0.38)
+				m.emission_energy_multiplier = 0.28
+				if m.albedo_texture:
+					m.emission_texture = m.albedo_texture
+				m.rim_enabled = true
+				m.rim = 0.45
+				m.rim_tint = 0.65
+				mi.material_override = m
 
 func _apply_finger_pose(gun_id: String) -> void:
 	# 每枪 game_fingers.txt:手指四元数(x y z w),右手食指 ready 态
@@ -685,6 +702,12 @@ func _update_gun_clip(delta: float) -> void:
 		if quat.size() == 4:
 			node.transform.basis = Basis(Quaternion(float(quat[0]), float(quat[1]), float(quat[2]), float(quat[3])))
 	if not clip.get("loop", false) and clip_t >= length and reloading <= 0.0:
+		# 动画结束所有部件回静止位,持续开火位移不累积、瞄具不飘
+		for part_name in gun_parts:
+			var nd: Node3D = gun_parts[part_name]
+			if nd and gun_rest.has(part_name):
+				nd.position = gun_rest[part_name]
+				nd.transform.basis = Basis.IDENTITY
 		_play_clip("idle")
 
 func _bone_basis(dir: Vector3, ref: Vector3) -> Basis:
@@ -705,7 +728,7 @@ func _pose_arm(side: String, wrist: Vector3, hand_basis: Basis) -> void:
 	if upper == null or fore == null or hand == null:
 		return
 	var sgn := 1.0 if side == "l" else -1.0  # A2B 空间左手 +X
-	var shoulder := Vector3(sgn * 0.21, -0.24, -0.42)
+	var shoulder := Vector3(sgn * 0.20, -0.29, -0.33)
 	var l1 := 0.29
 	var l2 := 0.27
 	var to := wrist - shoulder
@@ -735,17 +758,17 @@ func _update_arms_pose() -> void:
 	if arms_root == null:
 		return
 	var is_knife: bool = GUNS[gun_idx].get("knife", false)
-	arms_root.visible = gun_root.visible
+	arms_root.visible = true
 	if is_knife:
 		# 右手握刀柄区,左手垂在左下(arms 本地 A2B 空间:+Z 前 +X 左)
-		_pose_arm("r", Vector3(-0.10, -0.16, 0.30), Basis(Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, 0)))
-		_pose_arm("l", Vector3(0.24, -0.34, 0.10), Basis(Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0)))
+		_pose_arm("r", Vector3(-0.07, -0.12, 0.30), _grip_basis(Vector3(-0.55, -0.55, 0.45), Vector3(1, 0, 0)))
+		_pose_arm("l", Vector3(0.23, -0.30, 0.14), _grip_basis(Vector3(-0.4, -0.8, 0.2), Vector3(0, 0.4, 1)))
 		return
 	if grip_socket == null or support_socket == null:
 		return
 	# socket 世界位置 -> arms 本地;腕部在握点后下方一点,掌心贴握把/护木
-	var grip_w := arms_root.to_local(grip_socket.global_position) + Vector3(-0.07, 0.0, -0.03)
-	var sup_w := arms_root.to_local(support_socket.global_position) + Vector3(0.085, -0.055, -0.01)
+	var grip_w := arms_root.to_local(grip_socket.global_position) + Vector3(-0.078, -0.032, -0.05)
+	var sup_w := arms_root.to_local(support_socket.global_position) + Vector3(0.092, -0.062, 0.0)
 	# 右手:手指朝前下扣握把;左手:掌心朝上托护木,手指朝右前
 	_pose_arm("r", grip_w, _grip_basis(Vector3(0, -0.75, 0.45), Vector3(1, 0, 0)))
 	_pose_arm("l", sup_w, _grip_basis(Vector3(-0.85, -0.2, 0.3), Vector3(0, 1, 0.2)))
@@ -922,6 +945,37 @@ func _swing_knife() -> void:
 		_spawn_impact(hit.position)
 
 
+
+func _optic_materials(att: Node3D) -> void:
+	# 红点/分划点:unshaded 自发光,任何朝向/光照下都鲜红,不再变黑
+	var dot_mat := StandardMaterial3D.new()
+	dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dot_mat.albedo_color = Color(1.0, 0.05, 0.02)
+	dot_mat.emission_enabled = true
+	dot_mat.emission = Color(1.0, 0.03, 0.01)
+	dot_mat.emission_energy_multiplier = 2.5
+	# 镜片玻璃:菲涅尔边缘高光 + 斜向镀膜反光带,中心近乎透明不糊视野
+	var lens_shader := Shader.new()
+	lens_shader.code = "shader_type spatial;\nrender_mode blend_mix, depth_prepass_alpha, cull_disabled;\nvoid fragment() {\n\tfloat fres = pow(1.0 - abs(dot(NORMAL, VIEW)), 2.2);\n\tfloat streak = smoothstep(0.42, 0.0, abs(UV.x + UV.y * 0.65 - 0.78));\n\tfloat streak2 = smoothstep(0.30, 0.0, abs(UV.x + UV.y * 0.65 - 1.12));\n\tvec3 tint = mix(vec3(0.35, 0.75, 0.80), vec3(0.75, 0.82, 0.88), streak);\n\tALBEDO = tint;\n\tALPHA = clamp(0.05 + fres * 0.42 + streak * 0.20 + streak2 * 0.10, 0.0, 0.62);\n\tROUGHNESS = 0.06;\n\tMETALLIC = 0.85;\n\tSPECULAR = 1.0;\n\tEMISSION = tint * (fres * 0.35 + streak * 0.22);\n}\n"
+	var lens_mat := ShaderMaterial.new()
+	lens_mat.shader = lens_shader
+	for mi in att.find_children("*", "MeshInstance3D", true, false):
+		if mi.name in ["red_dot_dot", "red_dot_emitter"]:
+			mi.material_override = dot_mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif mi.name in ["red_dot_lens", "acog_objective", "acog_eyepiece"]:
+			mi.material_override = lens_mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif mi.mesh and mi.mesh.get_surface_count() > 0:
+			# 瞄具体金属反射过强会泛金黄:压暗+降金属度,保持黑色镜身
+			var bm: Material = mi.mesh.surface_get_material(0)
+			if bm is StandardMaterial3D:
+				var dm := (bm as StandardMaterial3D).duplicate() as StandardMaterial3D
+				dm.albedo_color = Color(0.42, 0.44, 0.47)
+				dm.metallic = 0.25
+				dm.roughness = 0.58
+				mi.material_override = dm
+
 func _equip_gun(idx: int) -> void:
 	reload_gen += 1  # 切枪取消未播完的换弹音效段
 	gun_idx = wrapi(idx, 0, GUNS.size())
@@ -943,13 +997,36 @@ func _equip_gun(idx: int) -> void:
 		var scene := load(cfg.path) as PackedScene
 		gun_model = scene.instantiate() as Node3D
 		a2b_root.add_child(gun_model)
-		# 瞄具附件装到 optic_mount 位置(A2B 空间)
+		# 瞄具挂到 receiver(动画根节点)上:换弹/开火/检视/切枪时随枪身一起动,不再悬空不动
 		if str(cfg.get("attach", "")) != "":
 			var ascene := load(cfg.attach) as PackedScene
 			if ascene:
 				var att := ascene.instantiate() as Node3D
-				att.position = cfg.attach_pos
-				gun_model.add_child(att)
+				att.name = "optic_attach"
+				var recv := gun_model.find_child("receiver", true, false) as Node3D
+				if recv:
+					# attach_pos 是枪体空间坐标;receiver 静止偏移需扣除,静止时位置与原来一致
+					att.position = cfg.attach_pos - recv.position
+					recv.add_child(att)
+				else:
+					att.position = cfg.attach_pos
+					gun_model.add_child(att)
+				_optic_materials(att)
+		# 前准星柱:原模型太细太尖,换小一点/粗一点/圆润的圆头柱,顶端与红点/机瞄线对齐
+		var fs := gun_model.find_child("front_sight", true, false) as MeshInstance3D
+		if fs:
+			fs.visible = false
+			var post := MeshInstance3D.new()
+			var cap := CapsuleMesh.new()
+			cap.radius = 0.0029
+			cap.height = 0.012 if str(cfg.id) == "vanguard" else (0.016 if str(cfg.id) == "ak47" else 0.028)
+			cap.radial_segments = 16
+			cap.rings = 8
+			cap.material = _mat(Color(0.07, 0.075, 0.08), 0.45, 0.7)
+			post.mesh = cap
+			post.position = Vector3(0, -0.001, 0)
+			post.layers = 2
+			fs.add_child(post)
 		for node in gun_model.find_children("*", "Node3D", true, false):
 			gun_parts[node.name] = node
 			gun_rest[node.name] = node.position
@@ -1246,7 +1323,7 @@ func _update_scope(optic_now: bool) -> void:
 		scope_rect.visible = optic_now and ads_t > 0.55
 		if scope_rect.visible:
 			var vp := get_viewport().get_visible_rect().size
-			var d := minf(vp.x, vp.y) * 0.94
+			var d := minf(vp.x, vp.y) * 0.99
 			scope_rect.position = (vp - Vector2(d, d)) * 0.5
 			scope_rect.size = Vector2(d, d)
 			scope_rect.modulate.a = clampf((ads_t - 0.55) / 0.45, 0.0, 1.0)
@@ -1272,13 +1349,13 @@ func _draw_scope_detail(c: Vector2, r: float, a: float, vp: Vector2) -> void:
 				hud.draw_line(tc + Vector2(-ts.x * 0.42, off), tc + Vector2(ts.x * 0.42, off), Color(0.28, 0.30, 0.33, 0.9 * a), 3.0)
 		hud.draw_circle(tc, 5.0, Color(0.55, 0.58, 0.62, 0.95 * a))
 	# 厚镜框多层倒角:外圈深黑/中层金属灰渐变分段/内圈高光
-	hud.draw_arc(c, r + 10.0, 0, TAU, 96, Color(0.015, 0.015, 0.018, 0.99 * a), 58.0)
+	hud.draw_arc(c, r + 4.0, 0, TAU, 96, Color(0.015, 0.015, 0.018, 0.99 * a), 24.0)
 	for i in 48:
 		var a0 := TAU * i / 48.0
 		var shade := 0.10 + 0.16 * maxf(cos(a0 + 2.35), 0.0)  # 左上受光
-		hud.draw_arc(c, r - 2.0, a0, a0 + TAU / 48.0 + 0.01, 4, Color(shade, shade * 1.04, shade * 1.12, 0.98 * a), 34.0)
-	hud.draw_arc(c, r - 20.0, 0, TAU, 96, Color(0.42, 0.46, 0.50, 0.85 * a), 3.0)
-	hud.draw_arc(c, r - 24.0, 0, TAU, 96, Color(0.02, 0.03, 0.035, 0.9 * a), 5.0)
+		hud.draw_arc(c, r - 4.0, a0, a0 + TAU / 48.0 + 0.01, 4, Color(shade, shade * 1.04, shade * 1.12, 0.98 * a), 15.0)
+	hud.draw_arc(c, r - 12.0, 0, TAU, 96, Color(0.42, 0.46, 0.50, 0.85 * a), 3.0)
+	hud.draw_arc(c, r - 15.0, 0, TAU, 96, Color(0.02, 0.03, 0.035, 0.9 * a), 4.0)
 	hud.draw_arc(c, r + 24.0, PI * 0.95, PI * 1.55, 32, Color(0.65, 0.70, 0.76, 0.55 * a), 4.0)
 	# 镜框螺丝与倍率刻字
 	for ang in [0.65, 2.45, 3.75, 5.55]:
@@ -1286,9 +1363,11 @@ func _draw_scope_detail(c: Vector2, r: float, a: float, vp: Vector2) -> void:
 		hud.draw_circle(sp, 6.0, Color(0.30, 0.32, 0.35, 0.95 * a))
 		hud.draw_line(sp + Vector2(-4, 0), sp + Vector2(4, 0), Color(0.06, 0.06, 0.07, a), 2.0)
 	hud.draw_string(font, c + Vector2(-24, r - 34), "4×", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.75, 0.78, 0.80, 0.9 * a))
-	# 镜片反光:左上弧形高光 + 右下淡青反光
-	hud.draw_arc(c, r - 42.0, PI * 0.92, PI * 1.42, 40, Color(0.85, 0.95, 1.0, 0.20 * a), 16.0)
-	hud.draw_arc(c, r - 58.0, PI * 0.05, PI * 0.38, 32, Color(0.45, 0.85, 0.90, 0.10 * a), 22.0)
+	# 镜片玻璃感:淡青镀膜底色 + 斜向反光带 + 边缘高光,中心保持清晰
+	hud.draw_circle(c, r - 14.0, Color(0.45, 0.72, 0.78, 0.07 * a))
+	hud.draw_arc(c, r - 30.0, PI * 0.92, PI * 1.42, 40, Color(0.85, 0.95, 1.0, 0.30 * a), 20.0)
+	hud.draw_arc(c, r - 46.0, PI * 0.05, PI * 0.38, 32, Color(0.95, 0.72, 0.42, 0.14 * a), 26.0)
+	hud.draw_arc(c, r - 18.0, PI * 1.05, PI * 1.45, 32, Color(0.9, 0.98, 1.0, 0.45 * a), 4.0)
 	# 精细分划:中心圈/密位横线刻度/下竖线密位点与数字
 	var rc := Color(0.05, 0.05, 0.05, 0.96 * a)
 	hud.draw_arc(c, 15.0, 0, TAU, 40, rc, 2.5)
@@ -1312,7 +1391,7 @@ func _draw_hud() -> void:
 	# AUG 光学瞄具(0.1.7 精致化):厚实金属镜框/倒角高光/调节旋钮/镜片反光/精细分划,镜外周围可见
 	var optic: bool = GUNS[gun_idx].get("optic", false)
 	if optic and ads_t > 0.55:
-		_draw_scope_detail(c, vp.y * 0.47, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0), vp)
+		_draw_scope_detail(c, vp.y * 0.495, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0), vp)
 	# 红点/机瞄用 A2B 模型瞄具本身,不再叠 2D 绘制
 	# 准星(光学瞄具完全开镜时隐藏,用分划)
 	if not (optic and ads_t > 0.9) and ads_t < 0.55:
@@ -2109,8 +2188,10 @@ func _physics_process(delta: float) -> void:
 	if not _action_down("fire"):
 		sprint_suppress = false
 	raise_t = maxf(raise_t - delta, 0.0)
+	# 探头与疾跑互斥:探头优先,探头时不能疾跑,疾跑中按探头退出疾跑
+	var leaning := _action_down("lean_left") or _action_down("lean_right")
 	var want_sprint := (_action_down("sprint") or joy_sprint) and input_vec.y < -0.3 \
-		and stance == 0 and not _action_down("ads") and not touch_ads_toggle and not sprint_suppress
+		and stance == 0 and not leaning and not _action_down("ads") and not touch_ads_toggle and not sprint_suppress
 	# 疾跑中按开火:退出疾跑+抬枪延迟,延迟后才能打;开火按住期间抑制疾跑
 	if want_sprint and _action_down("fire"):
 		want_sprint = false
@@ -2234,13 +2315,15 @@ func _physics_process(delta: float) -> void:
 	var optic_now: bool = GUNS[gun_idx].get("optic", false)
 	camera.fov = fov_base if optic_now else lerpf(fov_base, float(GUNS[gun_idx].ads_fov), ads_t)
 	# 腰射略大、开镜收到 ads_scale;避免缩到 0.6 导致手模成坨
-	var hip_sc := 0.92 if GUNS[gun_idx].get("knife", false) else 1.1
+	var hip_sc := 0.92 if GUNS[gun_idx].get("knife", false) else float(GUNS[gun_idx].get("hip_scale", 1.1))
 	var ads_sc := float(GUNS[gun_idx].get("ads_scale", 0.88))
 	gun_root.scale = Vector3.ONE * lerpf(hip_sc, ads_sc, ads_t)
-	# 光学瞄具开镜仍藏枪+手(只留镜片);机瞄保留枪身与手
-	gun_root.visible = not (optic_now and ads_t > 0.55)
+	# 光学瞄具开镜藏枪身只留镜片,但双手/前臂保留在镜框下方可见
+	gun_root.visible = true
+	if gun_model:
+		gun_model.visible = not (optic_now and ads_t > 0.55)
 	if arms_root:
-		arms_root.visible = gun_root.visible
+		arms_root.visible = true
 	_update_scope(optic_now)
 
 	# ---- 枪身惯性滞后 sway ----
@@ -2259,7 +2342,7 @@ func _physics_process(delta: float) -> void:
 	var cfg: Dictionary = GUNS[gun_idx]
 	# 腰射:枪托分界往后全部裁出画面外,只露主枪身向前+手,前臂从下边缘伸入
 	# 持刀单独 hip:整组靠下、略右,给刀身留出左前空间(对标暗区)
-	var hip_pos := Vector3(0.10, -0.22, -0.42) if cfg.get("knife", false) else Vector3(0.18, -0.14, -0.70)
+	var hip_pos: Vector3 = Vector3(0.10, -0.22, -0.42) if cfg.get("knife", false) else cfg.get("hip_pos", Vector3(0.18, -0.14, -0.70))
 	var ads_pos: Vector3 = cfg.ads
 	var gpos := hip_pos.lerp(ads_pos, ads_t)
 	# 疾跑:标准 FPS 持枪——适度下沉、略收,枪口朝左前下方;不横置右半屏、也不整枪出屏
@@ -2673,6 +2756,13 @@ func _run_capture() -> void:
 		ammo = 5
 		_start_reload()
 		await get_tree().create_timer(1.0).timeout
+	if shot_mode.begins_with("adsreload"):
+		_equip_gun(int(shot_mode.trim_prefix("adsreload")))
+		touch_ads_toggle = true
+		await get_tree().create_timer(0.8).timeout
+		ammo = 5
+		_start_reload()
+		await get_tree().create_timer(1.0).timeout
 	if shot_mode.begins_with("sprint") and shot_mode != "sprintpoint":
 		var sarg := shot_mode.trim_prefix("sprint")
 		if sarg != "":
@@ -2700,6 +2790,15 @@ func _run_capture() -> void:
 		_equip_gun(int(ads_arg))
 		touch_ads_toggle = true
 		await get_tree().create_timer(0.8).timeout
+	if shot_mode.begins_with("magdump"):
+		_equip_gun(int(shot_mode.trim_prefix("magdump")))
+		touch_ads_toggle = true
+		await get_tree().create_timer(0.8).timeout
+		for i in 30:
+			if ammo > 0:
+				_shoot()
+			await get_tree().create_timer(0.085).timeout
+		await get_tree().create_timer(0.6).timeout
 	if shot_mode == "sprintpoint":
 		var vp_sp := get_viewport().get_visible_rect().size
 		var joy_sp := _btn_center(JOY_BTN, vp_sp)
@@ -2901,6 +3000,24 @@ func _key_test() -> void:
 	player.position = Vector3(0, 0.1, 4)
 	player.velocity = Vector3.ZERO
 	await get_tree().create_timer(0.6).timeout
+	# 6d) 探头与疾跑互斥:Q+W+Shift 不能疾跑;松开探头后疾跑恢复
+	_key_event(KEY_Q, true)
+	_key_event(KEY_W, true)
+	_key_event(KEY_SHIFT, true)
+	await get_tree().create_timer(1.0).timeout
+	if is_sprinting:
+		fails.append("sprint while leaning")
+	if absf(lean) < 0.5:
+		fails.append("lean not active in lean+sprint test %.2f" % lean)
+	_key_event(KEY_Q, false)
+	await get_tree().create_timer(0.8).timeout
+	if not is_sprinting:
+		fails.append("sprint did not resume after lean release")
+	_key_event(KEY_W, false)
+	_key_event(KEY_SHIFT, false)
+	await get_tree().create_timer(0.6).timeout
+	player.position = Vector3(0, 0.1, 4)
+	player.velocity = Vector3.ZERO
 	# 7) 疾跑不能开火:Shift+W 疾跑中按左键,抬枪延迟内不掉弹,延迟后退出疾跑可打
 	ammo = 30
 	before = shots_fired
