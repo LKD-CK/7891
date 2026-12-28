@@ -1,5 +1,6 @@
 extends Node3D
-## 移动模拟器 MoveSim2 0.1.22(独立包 com.lk.movesim2,不覆盖旧版 com.lk.movesim)
+## 移动模拟器 MoveSim2 0.1.23:GLoot v2.4.13(MIT,Peter Kish)背包 6x7 网格/拖拽/旋转/堆叠/丢弃拾取/存档;搜索与改枪未做(LK 暂缓);HK416 瞄具不变(原红点,镜内黑环变薄只留一点轮廓);AK/HK 机瞄短粗化;Mongrel 换 A2B Reaver 显示名 SCAR-H(全息红点 holo_sight,600rpm/20发,后坐力介于 HK416 与 AK 之间)
+## 0.1.22(独立包 com.lk.movesim2,不覆盖旧版 com.lk.movesim)
 ## 0.1.21: 枪+手模换 Project A2B 免费 Core Pack(Vanguard红点/Mongrel四倍ACOG/AK-47机瞄+M9刀,机器人双臂)
 ## 动画用 A2B 自带 JSON clips(equip/idle/fire/reload/inspect/unequip),双手按 grip/support socket 定位+每枪手指姿态
 ## 疾跑持枪套用旧版姿势逻辑;后续背包/搜索/改枪分阶段加进本新版,不在本次
@@ -14,7 +15,7 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.22"
+const VERSION := "0.1.23"
 
 # ---------- 数据驱动武器表 ----------
 # A2B 坐标:+Z 枪口 +X 枪左;eye/attach_pos/muzzle 为 A2B 空间,ads 为 gun_root 空间
@@ -24,15 +25,15 @@ const GUNS := [
 		"eye": Vector3(0, 0.05, -0.283), "muzzle": Vector3(0, 0, 0.362),
 		"ads": Vector3(0.0, -0.049, -0.22), "ads_fov": 52.0, "reddot": true, "ads_scale": 0.98,
 		"rpm": 750.0, "mag": 30, "kick": 0.50, "reload": 2.3},
-	{"name": "Mongrel", "id": "mongrel", "path": "res://assets/models/a2b/mongrel.glb",
-		"attach": "res://assets/models/a2b/acog.glb", "attach_pos": Vector3(0, 0.038, -0.118),
-		"eye": Vector3(0, 0.068, -0.243), "muzzle": Vector3(0, 0, 0.396),
-		"ads": Vector3(0.0, -0.063, -0.24), "ads_fov": 38.0, "optic": true, "ads_scale": 1.0,
-		"rpm": 640.0, "mag": 30, "kick": 0.38, "reload": 2.45},
+	{"name": "SCAR-H", "id": "reaver", "path": "res://assets/models/a2b/reaver.glb",
+		"attach": "res://assets/models/a2b/holo_sight.glb", "attach_pos": Vector3(0, 0.036, -0.12),
+		"eye": Vector3(0, 0.062, -0.293), "muzzle": Vector3(0, 0, 0.43),
+		"ads": Vector3(0.0, -0.060, -0.28), "ads_fov": 52.0, "reddot": true, "ads_scale": 1.0,
+		"rpm": 600.0, "mag": 20, "kick": 0.62, "reload": 2.35},
 	{"name": "AK-47", "id": "ak47", "path": "res://assets/models/a2b/ak47.glb",
 		"attach": "", "attach_pos": Vector3.ZERO,
 		"eye": Vector3(0, 0.054, -0.20), "muzzle": Vector3(0, 0, 0.402),
-		"ads": Vector3(0.0, -0.045, -0.34), "ads_fov": 48.0, "ads_scale": 0.85, "hip_scale": 0.92, "hip_pos": Vector3(0.16, -0.16, -0.80),
+		"ads": Vector3(0.0, -0.042, -0.31), "ads_fov": 48.0, "ads_scale": 0.92, "hip_scale": 0.92, "hip_pos": Vector3(0.16, -0.16, -0.80),
 		"rpm": 600.0, "mag": 30, "kick": 0.78, "reload": 2.4},
 	{"name": "M9刺刀", "id": "knife", "path": "", "knife": true,
 		"ads": Vector3(0.12, -0.14, -0.36), "ads_fov": 75.0, "ads_scale": 0.92,
@@ -58,6 +59,7 @@ const ACTIONS := [
 	["next_weapon", "切枪(滚轮也可)", "key", KEY_TAB],
 	["knife", "M9刺刀", "key", KEY_3],
 	["inspect", "检视武器", "key", KEY_I],
+	["backpack", "背包", "key", KEY_B],
 	["menu", "绑定/设置", "key", KEY_ESCAPE],
 ]
 
@@ -225,9 +227,16 @@ func _ready() -> void:
 	_build_player()
 	_build_hud()
 	_build_menu()
+	_bp_init()
 	_equip_gun(0)
 	_start_ambient()
-	if shot_mode == "bind":
+	if shot_mode == "backpack" or shot_mode == "backpackdrag":
+		if OS.get_environment("MOVESIM_BP_RESET") == "1":
+			_bp_reset_initial()
+			_save_config()
+		_bp_open(true)
+		bp_selected = bp_inv.get_item_by_id("gpu")
+	elif shot_mode == "bind":
 		_open_menu(true)
 	elif shot_mode == "layout":
 		_set_layout_edit(true)
@@ -239,7 +248,7 @@ func _ready() -> void:
 func _apply_mouse_mode() -> void:
 	# 安卓指针捕获:部分机型 MOUSE_MODE_CAPTURED 不生效(光标仍是绝对位置,到边转不动)。
 	# 模式0请求捕获;模式1隐藏光标+到边缘回中兜底。菜单/布局编辑时释放。
-	if menu_open or layout_edit or shot_mode != "" or simtest or keytest:
+	if menu_open or bp_open or layout_edit or shot_mode != "" or simtest or keytest:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif mouse_mode_opt == 0:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -297,6 +306,8 @@ func _load_config() -> void:
 						"fy": clampf(float(parts[1]), 0.05, 0.95),
 						"scale": clampf(float(parts[2]), 0.6, 1.6),
 						"alpha": clampf(float(parts[3]), 0.2, 1.0)}
+		bp_saved_raw = str(cfg.get_value("backpack", "data", ""))
+		bp_dropped_raw = str(cfg.get_value("backpack", "dropped", ""))
 
 func _save_config() -> void:
 	var cfg := ConfigFile.new()
@@ -325,6 +336,13 @@ func _save_config() -> void:
 	for id in layout:
 		var l: Dictionary = layout[id]
 		cfg.set_value("layout", id, "%.4f,%.4f,%.3f,%.3f" % [l.fx, l.fy, l.scale, l.alpha])
+	# 背包随现有存档保存(GLoot serialize);bp_inv 未建好时保留读到的原文,不清档
+	if bp_inv != null:
+		cfg.set_value("backpack", "data", JSON.stringify(bp_inv.serialize()))
+		cfg.set_value("backpack", "dropped", _bp_serialize_dropped())
+	elif bp_saved_raw != "":
+		cfg.set_value("backpack", "data", bp_saved_raw)
+		cfg.set_value("backpack", "dropped", bp_dropped_raw)
 	cfg.save("user://movesim.cfg")
 
 func _bind_name(act: String) -> String:
@@ -959,13 +977,32 @@ func _optic_materials(att: Node3D) -> void:
 	lens_shader.code = "shader_type spatial;\nrender_mode blend_mix, depth_prepass_alpha, cull_disabled;\nvoid fragment() {\n\tfloat fres = pow(1.0 - abs(dot(NORMAL, VIEW)), 2.2);\n\tfloat streak = smoothstep(0.42, 0.0, abs(UV.x + UV.y * 0.65 - 0.78));\n\tfloat streak2 = smoothstep(0.30, 0.0, abs(UV.x + UV.y * 0.65 - 1.12));\n\tvec3 tint = mix(vec3(0.35, 0.75, 0.80), vec3(0.75, 0.82, 0.88), streak);\n\tALBEDO = tint;\n\tALPHA = clamp(0.05 + fres * 0.42 + streak * 0.20 + streak2 * 0.10, 0.0, 0.62);\n\tROUGHNESS = 0.06;\n\tMETALLIC = 0.85;\n\tSPECULAR = 1.0;\n\tEMISSION = tint * (fres * 0.35 + streak * 0.22);\n}\n"
 	var lens_mat := ShaderMaterial.new()
 	lens_mat.shader = lens_shader
+	# HK416 原红点镜内黑环变薄(LK:不要完全去掉,保留一点点):内壁面(r<14.8mm)丢弃扩大通光孔,
+	# 镜筒深度缩到 62% 减少内壁透视黑环;外形保留,镜片放大贴合,不露破面
+	var body_shader := Shader.new()
+	body_shader.code = "shader_type spatial;\nrender_mode cull_disabled;\nvarying vec3 local_pos;\nvoid vertex() { local_pos = VERTEX; VERTEX.z *= 0.62; }\nvoid fragment() { if (length(local_pos.xy) < 0.0148) { discard; } ALBEDO = vec3(0.16, 0.17, 0.19); ROUGHNESS = 0.58; METALLIC = 0.25; SPECULAR = 0.6; }\n"
+	var body_mat := ShaderMaterial.new()
+	body_mat.shader = body_shader
 	for mi in att.find_children("*", "MeshInstance3D", true, false):
-		if mi.name in ["red_dot_dot", "red_dot_emitter"]:
+		if mi.name == "red_dot_dot":
 			mi.material_override = dot_mat
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		elif mi.name in ["red_dot_lens", "acog_objective", "acog_eyepiece"]:
+		elif mi.name == "red_dot_emitter":
+			mi.material_override = _mat(Color(0.10, 0.11, 0.12), 0.55, 0.3)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif mi.name == "red_dot_body":
+			mi.material_override = body_mat
+		elif mi.name == "holo_sight_reticle":
+			mi.visible = false  # 参考图只有居中小红点,不要环+十字分划
+		elif mi.name == "holo_sight_dot":
+			mi.material_override = dot_mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.scale = Vector3(1.7, 1.7, 1.0)
+		elif mi.name in ["red_dot_lens", "holo_sight_lens", "acog_objective", "acog_eyepiece"]:
 			mi.material_override = lens_mat
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if mi.name == "red_dot_lens":
+				mi.scale = Vector3(1.14, 1.14, 1.0)
 		elif mi.mesh and mi.mesh.get_surface_count() > 0:
 			# 瞄具体金属反射过强会泛金黄:压暗+降金属度,保持黑色镜身
 			var bm: Material = mi.mesh.surface_get_material(0)
@@ -1012,21 +1049,34 @@ func _equip_gun(idx: int) -> void:
 					att.position = cfg.attach_pos
 					gun_model.add_child(att)
 				_optic_materials(att)
-		# 前准星柱:原模型太细太尖,换小一点/粗一点/圆润的圆头柱,顶端与红点/机瞄线对齐
+		# 前准星柱:LK 反馈 AK/HK416 机瞄太细太长 -> 短粗圆头柱,顶端仍与红点/机瞄线对齐
+		# AK 按和平精英参考构图(照门粗壮下部中央/导轨收窄/准星短粗居中,只学构图);HK416 缩短加粗不与红点打架
 		var fs := gun_model.find_child("front_sight", true, false) as MeshInstance3D
 		if fs:
 			fs.visible = false
 			var post := MeshInstance3D.new()
 			var cap := CapsuleMesh.new()
-			cap.radius = 0.0029
-			cap.height = 0.012 if str(cfg.id) == "vanguard" else (0.016 if str(cfg.id) == "ak47" else 0.028)
+			var gid := str(cfg.id)
+			cap.radius = 0.0046 if gid in ["vanguard", "ak47", "reaver"] else 0.0029
+			cap.height = 0.007 if gid == "vanguard" else (0.010 if gid in ["ak47", "reaver"] else 0.028)
 			cap.radial_segments = 16
 			cap.rings = 8
 			cap.material = _mat(Color(0.07, 0.075, 0.08), 0.45, 0.7)
 			post.mesh = cap
-			post.position = Vector3(0, -0.001, 0)
+			# 缩短后抬高柱心,保持柱顶与原瞄准线齐平
+			post.position = Vector3(0, 0.0015 if gid == "vanguard" else (0.002 if gid in ["ak47", "reaver"] else -0.001), 0)
 			post.layers = 2
 			fs.add_child(post)
+			# 准星座护耳同样太细太长:横向加粗 + shader 切掉耳尖,耳高降到准星柱顶附近
+			var fsb := gun_model.find_child("front_sight_base", true, false) as MeshInstance3D
+			if fsb and gid in ["vanguard", "ak47"]:
+				fsb.scale.x = 1.35
+				var ear_shader := Shader.new()
+				var ear_top := 0.009 if gid == "vanguard" else 0.030
+				ear_shader.code = "shader_type spatial;\nvarying vec3 local_pos;\nvoid vertex() { local_pos = VERTEX; }\nvoid fragment() { if (local_pos.y > %f) { discard; } ALBEDO = vec3(0.07, 0.075, 0.08); ROUGHNESS = 0.5; METALLIC = 0.6; }\n" % ear_top
+				var ear_mat := ShaderMaterial.new()
+				ear_mat.shader = ear_shader
+				fsb.material_override = ear_mat
 		for node in gun_model.find_children("*", "Node3D", true, false):
 			gun_parts[node.name] = node
 			gun_rest[node.name] = node.position
@@ -1068,6 +1118,7 @@ const BTNS := [
 	["knife", Vector2(-225, -45), 34.0, "knife"],
 	["lean_left", Vector2(235, -150), 34.0, "lean_l"],
 	["lean_right", Vector2(335, -150), 34.0, "lean_r"],
+	["backpack", Vector2(-250, -420), 36.0, "backpack"],  # 右上区背包图标,纳入触摸布局编辑
 ]
 # 摇杆底座同样纳入布局自定义(位置/大小/透明度),默认左下
 const JOY_BTN := ["joystick", Vector2(150, -150), 68.0, "joystick"]
@@ -1142,7 +1193,7 @@ func _build_hud() -> void:
 	layer.add_child(gear)
 	# 键位调整入口只放设置里面(用户要求),主界面不放布局按钮
 	var hint := Label.new()
-	hint.text = "键鼠:WASD+鼠标 | Esc 设置(内含触摸按键布局)"
+	hint.text = "键鼠:WASD+鼠标 | B 背包 | Esc 设置(内含触摸按键布局)"
 	hint.add_theme_font_override("font", font)
 	hint.add_theme_font_size_override("font_size", 18)
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.65))
@@ -1268,7 +1319,7 @@ func _layout_slider(parent: Container, label_text: String, mn: float, mx: float,
 
 const BTN_NAMES := {"fire": "开火", "ads": "开镜", "jump": "跳跃", "crouch": "蹲下", "prone": "趴下",
 	"sprint": "疾跑", "reload": "换弹", "next_weapon": "切枪", "knife": "M9刺刀", "lean_left": "左探头", "lean_right": "右探头",
-	"joystick": "摇杆"}
+	"backpack": "背包", "joystick": "摇杆"}
 
 func _sync_layout_sliders() -> void:
 	if layout_title:
@@ -1424,6 +1475,11 @@ func _draw_hud() -> void:
 		for dy in [38.0, 51.0]:
 			hud.draw_line(sc + Vector2(-12, dy), sc + Vector2(0, dy - 10), sc_col, 4.0)
 			hud.draw_line(sc + Vector2(0, dy - 10), sc + Vector2(12, dy), sc_col, 4.0)
+	if bp_toast_t > 0.0 and bp_toast != "" and not bp_open:
+		var tw2 := font.get_string_size(bp_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
+		var tp2 := Vector2(vp.x * 0.5 - tw2 * 0.5 - 16, vp.y * 0.16)
+		hud.draw_rect(Rect2(tp2, Vector2(tw2 + 32, 40)), Color(0.05, 0.06, 0.07, 0.88))
+		hud.draw_string(font, tp2 + Vector2(16, 28), bp_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.95, 0.95, 0.9))
 	# 图标按钮
 	for b in BTNS:
 		var center := _btn_center(b, vp)
@@ -1503,6 +1559,11 @@ func _draw_icon(kind: String, c: Vector2, s: float, alpha := 1.0) -> void:
 				c + Vector2(s * 0.88, -s * 0.62), c + Vector2(s * 0.08, s * 0.42)]), col)
 			hud.draw_line(c + Vector2(-s * 0.32, s * 0.08), c + Vector2(s * 0.18, s * 0.58), col, 5.0)
 			hud.draw_line(c + Vector2(-s * 0.08, s * 0.34), c + Vector2(-s * 0.62, s * 0.88), col, 7.0)
+		"backpack":  # 背包剪影:包身+提手+前袋
+			hud.draw_arc(c + Vector2(0, -s * 0.62), s * 0.3, PI, TAU, 20, col, 5.0)
+			hud.draw_rect(Rect2(c + Vector2(-s * 0.58, -s * 0.55), Vector2(s * 1.16, s * 1.4)), col)
+			hud.draw_rect(Rect2(c + Vector2(-s * 0.36, s * 0.05), Vector2(s * 0.72, s * 0.58)), Color(0.12, 0.13, 0.15, 0.85 * alpha))
+			hud.draw_line(c + Vector2(-s * 0.58, -s * 0.12), c + Vector2(s * 0.58, -s * 0.12), Color(0.12, 0.13, 0.15, 0.85 * alpha), 4.0)
 		"lean_l", "lean_r":  # 墙边探头:竖墙 + 头探出 + 箭头
 			var dir := -1.0 if kind == "lean_l" else 1.0
 			hud.draw_rect(Rect2(c + Vector2(-dir * s * 0.55 - s * 0.14, -s * 0.85), Vector2(s * 0.28, s * 1.7)), col)
@@ -1821,7 +1882,7 @@ func _build_menu() -> void:
 	# ---- 关于 ----
 	var about: VBoxContainer = menu_pages["关于"].get_child(0)
 	about.add_child(_mk_label("黑域·先行2 v%s(独立版,不覆盖旧版先行)" % VERSION, 24))
-	var credits := _mk_label("枪械/手模/动画: Project A2B 免费 Core Pack(可商用,不可转售资产本身)\n按键图标: 用户提供的 570 图标包(个人/商业可用,无需署名)\n刺刀: Quaternius CC0 模型,经 Touhid-HZ/shooter-asset-library(CC0,无需署名)\nAK 枪声/换弹/脚步: 用户提供的录音", 17, Color(0.65, 0.68, 0.65))
+	var credits := _mk_label("枪械/手模/动画: Project A2B 免费 Core Pack(可商用,不可转售资产本身)\n按键图标: 用户提供的 570 图标包(个人/商业可用,无需署名)\n刺刀: Quaternius CC0 模型,经 Touhid-HZ/shooter-asset-library(CC0,无需署名)\nAK 枪声/换弹/脚步: 用户提供的录音\n背包系统: GLoot v2.4.13 © Peter Kish,MIT 许可证(全文见 addons/gloot/LICENSE)", 17, Color(0.65, 0.68, 0.65))
 	about.add_child(credits)
 
 	menu_panel.visible = false
@@ -1860,6 +1921,8 @@ func _apply_binding(act: String, kind: String, code: int) -> void:
 	_refresh_bind_rows()
 
 func _open_menu(open: bool) -> void:
+	if open and bp_open:
+		_bp_open(false)
 	menu_open = open
 	menu_panel.visible = open
 	if menu_dim:
@@ -1945,6 +2008,36 @@ func _input(event: InputEvent) -> void:
 		elif event is InputEventMouseMotion and layout_drag and event.device != TOUCH_MOUSE_DEVICE:
 			_layout_move((event as InputEventMouseMotion).position, vp)
 		return
+	# 背包打开:接管全部输入(触摸+真实键鼠同一套拖拽),不移动/不开火/不转视角
+	if bp_open:
+		if event is InputEventKey and event.pressed and not event.echo:
+			var bk := int((event as InputEventKey).physical_keycode)
+			if bk == 0:
+				bk = int((event as InputEventKey).keycode)
+			if bk == KEY_ESCAPE or _event_matches(event, "backpack"):
+				_bp_open(false)
+			elif bk == KEY_R:
+				_bp_rotate_action()  # 背包内 R=旋转(换弹被背包锁住,不冲突)
+		elif event is InputEventScreenTouch:
+			var te := event as InputEventScreenTouch
+			if te.pressed:
+				_bp_pointer_down(te.position)
+			else:
+				_bp_pointer_up(te.position)
+		elif event is InputEventScreenDrag:
+			_bp_pointer_move((event as InputEventScreenDrag).position)
+		elif event is InputEventMouseButton and event.device != TOUCH_MOUSE_DEVICE:
+			var mb2 := event as InputEventMouseButton
+			if mb2.button_index == MOUSE_BUTTON_LEFT:
+				if mb2.pressed:
+					_bp_pointer_down(mb2.position)
+				else:
+					_bp_pointer_up(mb2.position)
+			elif mb2.button_index == MOUSE_BUTTON_RIGHT and mb2.pressed:
+				_bp_pointer_down(mb2.position, true)
+		elif event is InputEventMouseMotion and event.device != TOUCH_MOUSE_DEVICE:
+			_bp_pointer_move((event as InputEventMouseMotion).position)
+		return
 	# 触摸模拟出的鼠标事件一律不进键鼠逻辑(只让 GUI 按钮用),防摸屏=按住鼠标左键开火
 	var is_touch_mouse := event.device == TOUCH_MOUSE_DEVICE and (
 		event is InputEventMouseButton or event is InputEventMouseMotion)
@@ -1985,6 +2078,9 @@ func _input(event: InputEvent) -> void:
 					mouse_down.clear()
 					_open_menu(not menu_open)
 					return
+				if not menu_open and _event_matches(event, "backpack"):
+					_bp_open(true)
+					return
 				if not menu_open:
 					keys_down[code] = true
 			else:
@@ -2004,6 +2100,10 @@ func _input(event: InputEvent) -> void:
 						_trigger_action(row[0])
 			return
 		if mb.pressed:
+			if bp_recapture_pending and bi == MOUSE_BUTTON_LEFT and not menu_open:
+				bp_recapture_pending = false
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if mouse_mode_opt == 0 else Input.MOUSE_MODE_HIDDEN
+				return
 			if not menu_open:
 				mouse_down[bi] = true
 				# 安卓指针捕获必须在真实鼠标点击事件里请求,_ready 里请求可能失败
@@ -2080,6 +2180,8 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 						touch_ads_toggle = not touch_ads_toggle
 					else:
 						touch_held["ads"] = true
+				elif b[0] == "backpack":
+					_bp_open(true)
 				elif b[0] == "next_weapon":
 					_equip_gun(gun_idx + 1)
 				elif b[0] == "knife":
@@ -2150,9 +2252,25 @@ func _start_reload() -> void:
 
 func _physics_process(delta: float) -> void:
 	time_alive += delta
+	if bp_open:
+		# 不暂停训练场渲染与掉落物动画;锁移动/开火/视角,光标归背包
+		bp_reject_t = maxf(bp_reject_t - delta, 0.0)
+		bp_toast_t = maxf(bp_toast_t - delta, 0.0)
+		if bp_candidate != null and not bp_dragging and time_alive - bp_press_time > 0.45:
+			bp_selected = bp_candidate  # 长按:详情卡已显示该物品
+			bp_press_time = time_alive + 999.0
+		_bp_update_dropped(delta)
+		if bp_canvas:
+			bp_canvas.queue_redraw()
+		_poll_prev()
+		return
 	if menu_open or layout_edit:
 		_poll_prev()
 		return
+	_bp_update_dropped(delta)
+	_bp_try_pickups()
+	if bp_toast_t > 0.0:
+		bp_toast_t = maxf(bp_toast_t - delta, 0.0)
 	# 姿态切换
 	if _action_just("crouch") or (touch_held.get("crouch", false) and not prev_state.get("_tc", false)):
 		stance = 1 if stance != 1 else 0
@@ -2663,7 +2781,7 @@ func _start_ambient() -> void:
 
 func _play_shot_sound() -> void:
 	# 一枪一声:专用播放器,新一发先停上一发尾巴,连发按射速逐发清晰不糊
-	# Vanguard/Mongrel 用 A2B 自带枪声(每把3种变化随机),AK-47 用 LK 的 AK 录音
+	# HK416/SCAR-H 用 A2B 自带枪声(每把3种变化随机),AK-47 用 LK 的 AK 录音
 	if shot_player == null:
 		shot_player = AudioStreamPlayer.new()
 		shot_player.max_polyphony = 4
@@ -2689,7 +2807,7 @@ func _play_reload_sounds() -> void:
 	reload_gen += 1
 	var gen := reload_gen
 	var is_ak := gun_idx == 2
-	var times: Array = [[0.74, 1.52, 1.9], [0.5, 1.58, 2.22], [0.5, 1.36, 1.96]][gun_idx]
+	var times: Array = [[0.74, 1.52, 1.9], [0.46, 1.28, 1.88], [0.5, 1.36, 1.96]][gun_idx]
 	var stages := [
 		[times[0], "ak_reload_out", "mag_out"],
 		[times[1], "ak_reload_in", "mag_in"],
@@ -2730,6 +2848,711 @@ func _update_footsteps(delta: float, moving: bool, sprinting: bool) -> void:
 			randf_range(0.92, 1.08))
 
 # ================= 截图 / 模拟三指测试(桌面验证用) =================
+
+# ================= 背包(GLoot v2.4.13 MIT, Peter Kish;addons/gloot 原样集成) =================
+# 占格/旋转/堆叠/转移/序列化全部走 GLoot InventoryGridStacked,本层只做图标 UI 与输入。
+# 搜索/改枪未做(LK 2026-12-29 暂缓搜索);配件先收藏,slot_type 元数据预留给改枪阶段。
+const BPInvScript := preload("res://addons/gloot/core/inventory_grid_stacked.gd")
+const BPProtosetScript := preload("res://addons/gloot/core/item_protoset.gd")
+const BP_COLS := 6
+const BP_ROWS := 7
+const BP_QUALITY_NAMES := ["白", "绿", "蓝", "紫", "金", "红"]
+const BP_QUALITY_COLORS := [Color(0.82, 0.84, 0.86), Color(0.35, 0.9, 0.45), Color(0.3, 0.6, 1.0),
+	Color(0.72, 0.42, 1.0), Color(1.0, 0.78, 0.18), Color(1.0, 0.3, 0.28)]
+const BP_SLOT_NAMES := {"ammo": "弹药", "magazine": "弹匣", "medical": "医疗", "optic": "瞄具",
+	"grip": "握把", "muzzle": "枪口", "armor": "护甲", "loot": "变卖物"}
+
+var bp_inv = null                 # InventoryGridStacked(GLoot)
+var bp_open := false
+var bp_canvas: Control
+var bp_selected = null            # InventoryItem
+var bp_candidate = null           # 按下待拖的物品
+var bp_dragging := false
+var bp_drag_pos := Vector2.ZERO
+var bp_press_pos := Vector2.ZERO
+var bp_press_time := 0.0
+var bp_grab_off := Vector2.ZERO
+var bp_drag_rotated := false
+var bp_reject_rect := Rect2i()
+var bp_reject_t := 0.0
+var bp_toast := ""
+var bp_toast_t := 0.0
+var bp_saved_raw := ""            # user://movesim.cfg [backpack] data(GLoot serialize JSON)
+var bp_dropped_raw := ""
+var bp_loading := false
+var bp_dropped: Array = []        # {item, node, arm_at}
+var bp_drop_holder: Node3D
+var bp_recapture_pending := false # 关背包后第一次真实鼠标点击只重新捕获,不开火
+var bp_pickup_warn_t := 0.0
+
+func _bp_prototypes() -> Array:
+	# width/height/stack_size/max_stack_size 是 GLoot 原型字段;quality/slot_type/value/icon/desc 为本游戏元数据
+	return [
+		{"id": "ammo_556", "name": "5.56弹药", "width": 1, "height": 1, "max_stack_size": 120, "quality": 1, "slot_type": "ammo", "value": 12, "icon": "ammo", "desc": "5.56×45mm 步枪弹\n可堆叠"},
+		{"id": "ammo_762", "name": "7.62弹药", "width": 1, "height": 1, "max_stack_size": 120, "quality": 1, "slot_type": "ammo", "value": 15, "icon": "ammo", "desc": "7.62×39mm 步枪弹\n可堆叠"},
+		{"id": "mag_556", "name": "5.56弹匣", "width": 1, "height": 2, "max_stack_size": 1, "quality": 2, "slot_type": "magazine", "value": 850, "icon": "mag", "desc": "30发快速弹匣"},
+		{"id": "bandage", "name": "绷带", "width": 1, "height": 1, "max_stack_size": 5, "quality": 0, "slot_type": "medical", "value": 120, "icon": "bandage", "desc": "处理轻伤\n可堆叠"},
+		{"id": "medkit", "name": "急救包", "width": 2, "height": 2, "max_stack_size": 1, "quality": 3, "slot_type": "medical", "value": 4200, "icon": "medkit", "desc": "野战急救包\n回复大量生命"},
+		{"id": "painkiller", "name": "止痛药", "width": 1, "height": 1, "max_stack_size": 4, "quality": 1, "slot_type": "medical", "value": 360, "icon": "pills", "desc": "暂时压制疼痛\n可堆叠"},
+		{"id": "att_reddot", "name": "红点瞄具", "width": 1, "height": 1, "max_stack_size": 1, "quality": 2, "slot_type": "optic", "value": 2600, "icon": "reddot", "desc": "配件:先收藏\n改枪阶段可装"},
+		{"id": "att_scope4x", "name": "四倍镜", "width": 2, "height": 1, "max_stack_size": 1, "quality": 3, "slot_type": "optic", "value": 6800, "icon": "scope", "desc": "配件:先收藏\n改枪阶段可装"},
+		{"id": "att_grip", "name": "垂直握把", "width": 1, "height": 1, "max_stack_size": 1, "quality": 1, "slot_type": "grip", "value": 900, "icon": "grip", "desc": "配件:先收藏\n改枪阶段可装"},
+		{"id": "att_suppressor", "name": "消音器", "width": 1, "height": 2, "max_stack_size": 1, "quality": 3, "slot_type": "muzzle", "value": 5400, "icon": "suppressor", "desc": "配件:先收藏\n改枪阶段可装"},
+		{"id": "vest", "name": "战术背心", "width": 2, "height": 3, "max_stack_size": 1, "quality": 3, "slot_type": "armor", "value": 7600, "icon": "vest", "desc": "带插板的战术背心"},
+		{"id": "gold_watch", "name": "金表", "width": 1, "height": 1, "max_stack_size": 1, "quality": 4, "slot_type": "loot", "value": 18000, "icon": "watch", "desc": "变卖物\n金光闪闪"},
+		{"id": "secret_file", "name": "机密文件", "width": 1, "height": 2, "max_stack_size": 1, "quality": 5, "slot_type": "loot", "value": 65000, "icon": "file", "desc": "变卖物\n绝密,勿拆封"},
+		{"id": "gpu", "name": "显卡", "width": 2, "height": 2, "max_stack_size": 1, "quality": 4, "slot_type": "loot", "value": 42000, "icon": "gpu", "desc": "变卖物\n高端显卡"},
+		{"id": "ruby", "name": "红宝石", "width": 1, "height": 1, "max_stack_size": 1, "quality": 4, "slot_type": "loot", "value": 24000, "icon": "ruby", "desc": "变卖物\n成色极佳"},
+	]
+
+func _bp_init() -> void:
+	bp_loading = true
+	bp_inv = BPInvScript.new()
+	bp_inv.name = "Backpack"
+	add_child(bp_inv)
+	var ps = BPProtosetScript.new()
+	ps.json_data = JSON.stringify(_bp_prototypes())
+	bp_inv.item_protoset = ps
+	bp_inv.size = Vector2i(BP_COLS, BP_ROWS)
+	var restored := false
+	if bp_saved_raw != "":
+		var parsed = JSON.parse_string(bp_saved_raw)
+		if parsed is Dictionary and bp_inv.deserialize(parsed):
+			restored = bp_inv.size == Vector2i(BP_COLS, BP_ROWS)
+	if not restored:
+		_bp_reset_initial()
+	bp_drop_holder = Node3D.new()
+	bp_drop_holder.name = "DroppedItems"
+	add_child(bp_drop_holder)
+	_bp_load_dropped()
+	bp_loading = false
+	bp_inv.contents_changed.connect(_bp_on_contents_changed)
+	# UI 层:全屏 Control 永远 MOUSE_FILTER_IGNORE,关闭时 visible=false,绝不吞触摸(老坑审计)
+	var layer := CanvasLayer.new()
+	layer.layer = 4
+	add_child(layer)
+	bp_canvas = Control.new()
+	bp_canvas.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bp_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bp_canvas.visible = false
+	bp_canvas.draw.connect(_bp_draw)
+	layer.add_child(bp_canvas)
+	if not restored:
+		_save_config()
+
+func _bp_reset_initial() -> void:
+	# 初始物品一批(显式坐标,底部留空方便拖拽整理);两堆 5.56 可拖到一起合并
+	var was_loading := bp_loading
+	bp_loading = true
+	bp_inv.clear()
+	bp_selected = null
+	var seed_items := [
+		["vest", Vector2i(0, 0), 1], ["medkit", Vector2i(2, 0), 1], ["gpu", Vector2i(4, 0), 1],
+		["att_scope4x", Vector2i(2, 2), 1], ["att_suppressor", Vector2i(4, 2), 1], ["secret_file", Vector2i(5, 2), 1],
+		["mag_556", Vector2i(0, 3), 1], ["att_reddot", Vector2i(1, 3), 1], ["att_grip", Vector2i(2, 3), 1],
+		["gold_watch", Vector2i(3, 3), 1],
+		["ruby", Vector2i(1, 4), 1], ["bandage", Vector2i(2, 4), 3], ["painkiller", Vector2i(3, 4), 2],
+		["ammo_762", Vector2i(4, 4), 45], ["ammo_556", Vector2i(5, 4), 40],
+		["ammo_556", Vector2i(0, 5), 25], ["mag_556", Vector2i(1, 5), 1],
+	]
+	for row in seed_items:
+		var item = bp_inv.create_and_add_item_at(row[0], row[1])
+		if item != null and int(row[2]) > 1:
+			BPInvScript.set_item_stack_size(item, int(row[2]))
+	bp_loading = was_loading
+
+func _bp_on_contents_changed() -> void:
+	if bp_canvas and is_instance_valid(bp_canvas):
+		bp_canvas.queue_redraw()
+	if not bp_loading:
+		_save_config()
+
+func _bp_item_name(item) -> String:
+	return str(item.get_property("name", item.prototype_id))
+
+func _bp_quality(item) -> int:
+	return clampi(int(item.get_property("quality", 0)), 0, 5)
+
+func _bp_stack(item) -> int:
+	return BPInvScript.get_item_stack_size(item)
+
+func _bp_preview_size(item, rotated: bool) -> Vector2i:
+	var w := int(item.get_property("width", 1))
+	var h := int(item.get_property("height", 1))
+	return Vector2i(h, w) if rotated else Vector2i(w, h)
+
+func _bp_open(open: bool) -> void:
+	if open and menu_open:
+		return
+	bp_open = open
+	if bp_canvas:
+		bp_canvas.visible = open
+		bp_canvas.queue_redraw()
+	bp_candidate = null
+	bp_dragging = false
+	keys_down.clear()
+	mouse_down.clear()
+	touch_held.clear()
+	btn_touch.clear()
+	joy_touch = -1
+	look_touch = -1
+	joy_vec = Vector2.ZERO
+	if open:
+		bp_recapture_pending = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE  # 打开释放捕获,光标可用
+	else:
+		# 关闭后先显示光标,点一下画面重新捕获(该次点击只捕获不开火,见 _input)
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		bp_recapture_pending = true
+		_save_config()
+	if hud:
+		hud.queue_redraw()
+
+func _bp_geom(vp: Vector2) -> Dictionary:
+	var cell := clampf(minf((vp.y - 140.0) / float(BP_ROWS), (vp.x - 380.0) / float(BP_COLS)), 42.0, 76.0)
+	var grid := Vector2(cell * BP_COLS, cell * BP_ROWS)
+	var panel := Rect2(Vector2.ZERO, Vector2(grid.x + 256.0, grid.y + 96.0))
+	panel.position = (vp - panel.size) * 0.5
+	var origin := panel.position + Vector2(24, 64)
+	var side_x := origin.x + grid.x + 20.0
+	var side_w := panel.size.x - grid.x - 68.0
+	return {"cell": cell, "grid": grid, "panel": panel, "origin": origin,
+		"close": Rect2(panel.position + Vector2(panel.size.x - 58, 10), Vector2(46, 46)),
+		"rotate": Rect2(Vector2(side_x, origin.y), Vector2(side_w, 54)),
+		"sort": Rect2(Vector2(side_x, origin.y + 64), Vector2(side_w, 54)),
+		"drop": Rect2(Vector2(side_x, origin.y + 128), Vector2(side_w, 54)),
+		"detail": Rect2(Vector2(side_x, origin.y + 196), Vector2(side_w, grid.y - 196.0))}
+
+func _bp_cell_at(pos: Vector2, g: Dictionary) -> Vector2i:
+	var rel: Vector2 = pos - g.origin
+	return Vector2i(floori(rel.x / g.cell), floori(rel.y / g.cell))
+
+func _bp_item_px_rect(item, g: Dictionary) -> Rect2:
+	var r: Rect2i = bp_inv.get_item_rect(item)
+	return Rect2(g.origin + Vector2(r.position) * g.cell, Vector2(r.size) * g.cell)
+
+func _bp_drag_target_cell(g: Dictionary) -> Vector2i:
+	var sz := _bp_preview_size(bp_candidate, bp_drag_rotated)
+	var off := Vector2(minf(bp_grab_off.x, sz.x * g.cell - 6.0), minf(bp_grab_off.y, sz.y * g.cell - 6.0))
+	var rel: Vector2 = bp_drag_pos - off - g.origin + Vector2(0.6, 0.6)  # 微小 epsilon 防整格边界浮点落到上一格
+	return Vector2i(floori(rel.x / g.cell), floori(rel.y / g.cell))
+
+func _bp_mergable_under(item, rect: Rect2i):
+	for other in bp_inv.get_items_under(rect):
+		if other != item and other.prototype_id == item.prototype_id \
+				and BPInvScript.get_item_max_stack_size(other) > 1 \
+				and _bp_stack(other) < BPInvScript.get_item_max_stack_size(other):
+			return other
+	return null
+
+func _bp_drop_valid(item, target: Vector2i, rotated: bool) -> bool:
+	var rect := Rect2i(target, _bp_preview_size(item, rotated))
+	if _bp_mergable_under(item, rect) != null:
+		return true
+	return bp_inv.rect_free(rect, item)
+
+func _bp_try_move(item, target: Vector2i, rotated: bool) -> bool:
+	# 放置判定全走 GLoot:堆叠合并 join_autosplit / rect_free / move_item_to
+	if item == null or not is_instance_valid(item) or not bp_inv.has_item(item):
+		return false
+	var rect := Rect2i(target, _bp_preview_size(item, rotated))
+	var dst = _bp_mergable_under(item, rect)
+	if dst != null:
+		bp_selected = dst
+		var ok: bool = BPInvScript.join_autosplit(dst, item)
+		if ok:
+			_save_config()
+			bp_canvas.queue_redraw()
+		return ok
+	if not bp_inv.rect_free(rect, item):
+		return false
+	var was_rotated: bool = bp_inv.is_item_rotated(item)
+	if rotated != was_rotated:
+		# 先翻旋转标记再由 GLoot move_item_to 校验落点;失败回滚标记
+		if rotated:
+			item.set_property("rotated", true)
+		else:
+			item.clear_property("rotated")
+	if not bp_inv.move_item_to(item, target):
+		if rotated != was_rotated:
+			if was_rotated:
+				item.set_property("rotated", true)
+			else:
+				item.clear_property("rotated")
+		return false
+	bp_selected = item
+	_save_config()
+	bp_canvas.queue_redraw()
+	return true
+
+func _bp_rotate_action() -> void:
+	if bp_dragging and bp_candidate != null:
+		bp_drag_rotated = not bp_drag_rotated
+		bp_canvas.queue_redraw()
+		return
+	if bp_selected != null and is_instance_valid(bp_selected) and bp_inv.has_item(bp_selected):
+		if bp_inv.rotate_item(bp_selected):  # GLoot 原生旋转判定
+			_save_config()
+		else:
+			bp_reject_rect = bp_inv.get_item_rect(bp_selected)
+			bp_reject_t = 0.45
+			_bp_show_toast("这里转不开")
+		bp_canvas.queue_redraw()
+
+func _bp_show_toast(text: String) -> void:
+	bp_toast = text
+	bp_toast_t = 2.2
+	if bp_canvas:
+		bp_canvas.queue_redraw()
+
+func _bp_pointer_down(pos: Vector2, right := false) -> void:
+	var vp := get_viewport().get_visible_rect().size
+	var g := _bp_geom(vp)
+	if (g.close as Rect2).has_point(pos):
+		_bp_open(false)
+		return
+	if (g.rotate as Rect2).has_point(pos):
+		_bp_rotate_action()
+		return
+	if (g.sort as Rect2).has_point(pos):
+		if bp_inv.sort():
+			_save_config()
+			_bp_show_toast("已整理")
+		else:
+			_bp_show_toast("整理失败")
+		bp_canvas.queue_redraw()
+		return
+	if (g.drop as Rect2).has_point(pos):
+		if bp_selected != null and is_instance_valid(bp_selected) and bp_inv.has_item(bp_selected):
+			_bp_drop_item(bp_selected)
+		return
+	var cell := _bp_cell_at(pos, g)
+	if cell.x >= 0 and cell.y >= 0 and cell.x < BP_COLS and cell.y < BP_ROWS:
+		var item = bp_inv.get_item_at(cell)
+		if item != null:
+			bp_selected = item
+			if not right:
+				bp_candidate = item
+				bp_press_pos = pos
+				bp_drag_pos = pos
+				bp_press_time = time_alive
+				bp_dragging = false
+				bp_drag_rotated = bp_inv.is_item_rotated(item)
+				bp_grab_off = pos - _bp_item_px_rect(item, g).position
+		else:
+			bp_selected = null
+		bp_canvas.queue_redraw()
+		return
+	if not (g.panel as Rect2).has_point(pos):
+		_bp_open(false)  # 点面板外关闭
+
+func _bp_pointer_move(pos: Vector2) -> void:
+	if shot_mode != "":
+		return  # 截图模式不被桌面鼠标移动干扰拖拽摆拍
+	if bp_candidate == null:
+		return
+	bp_drag_pos = pos
+	if not bp_dragging and pos.distance_to(bp_press_pos) > 12.0:
+		bp_dragging = true
+	if bp_dragging:
+		bp_canvas.queue_redraw()
+
+func _bp_pointer_up(pos: Vector2) -> void:
+	if bp_candidate == null:
+		return
+	var item = bp_candidate
+	var was_dragging := bp_dragging
+	bp_candidate = null
+	bp_dragging = false
+	if was_dragging and is_instance_valid(item) and bp_inv.has_item(item):
+		var vp := get_viewport().get_visible_rect().size
+		var g := _bp_geom(vp)
+		bp_drag_pos = pos
+		if (g.drop as Rect2).has_point(pos) or not (g.panel as Rect2).has_point(pos):
+			_bp_drop_item(item)
+		else:
+			# 用候选物品算落点(临时恢复引用供 _bp_drag_target_cell 使用)
+			bp_candidate = item
+			var target := _bp_drag_target_cell(g)
+			bp_candidate = null
+			if not _bp_try_move(item, target, bp_drag_rotated):
+				bp_reject_rect = Rect2i(target, _bp_preview_size(item, bp_drag_rotated))
+				bp_reject_t = 0.5
+				_bp_show_toast("放不下")
+	bp_canvas.queue_redraw()
+
+# ---- 丢弃到脚边 / 地面可见 / 再拾取 ----
+func _bp_drop_item(item) -> void:
+	if item == null or not is_instance_valid(item) or not bp_inv.has_item(item):
+		return
+	var item_name := _bp_item_name(item)
+	bp_inv.remove_item(item)
+	if bp_selected == item:
+		bp_selected = null
+	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
+	var pos := player.global_position + fwd * 1.35
+	pos.y = 0.0
+	_bp_spawn_dropped(item, pos)
+	_bp_show_toast("已丢弃 %s(走过去拾取)" % item_name)
+	_save_config()
+	bp_canvas.queue_redraw()
+
+func _bp_spawn_dropped(item, pos: Vector3) -> void:
+	if item.get_parent():
+		item.get_parent().remove_child(item)
+	bp_drop_holder.add_child(item)  # 挂在 holder 下保活,inventory 引用由 GLoot 清除
+	var node := Node3D.new()
+	node.position = pos + Vector3(0, 0.22, 0)
+	var sz := _bp_preview_size(item, bp_inv.is_item_rotated(item))
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.16 + 0.13 * sz.x, 0.2, 0.16 + 0.13 * sz.y)
+	var qc: Color = BP_QUALITY_COLORS[_bp_quality(item)]
+	bm.material = _mat(qc.darkened(0.35), 0.55, 0.1)
+	mi.mesh = bm
+	node.add_child(mi)
+	var lb := Label3D.new()
+	lb.text = _bp_item_name(item) + (" ×%d" % _bp_stack(item) if _bp_stack(item) > 1 else "")
+	lb.font = font
+	lb.font_size = 64
+	lb.pixel_size = 0.0035
+	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lb.modulate = Color(1, 1, 1, 0.95)
+	lb.outline_size = 10
+	lb.outline_modulate = Color(0, 0, 0, 0.8)
+	lb.position = Vector3(0, 0.42, 0)
+	node.add_child(lb)
+	bp_drop_holder.add_child(node)
+	bp_dropped.append({"item": item, "node": node, "arm_at": time_alive + 0.8})
+
+func _bp_try_pickups(force := false) -> void:
+	if bp_open or menu_open or layout_edit:
+		return
+	for entry in bp_dropped.duplicate():
+		var item = entry.item
+		var node: Node3D = entry.node
+		if not is_instance_valid(item) or not is_instance_valid(node):
+			bp_dropped.erase(entry)
+			continue
+		var d := Vector2(player.global_position.x - node.global_position.x,
+			player.global_position.z - node.global_position.z).length()
+		if d > 1.15 or (not force and time_alive < float(entry.arm_at)):
+			continue
+		var picked := false
+		var dst = null
+		for other in bp_inv.get_items():
+			if other.prototype_id == item.prototype_id \
+					and BPInvScript.get_item_max_stack_size(other) > 1 \
+					and _bp_stack(other) < BPInvScript.get_item_max_stack_size(other):
+				dst = other
+				break
+		if dst != null and BPInvScript.join_autosplit(dst, item):
+			picked = not is_instance_valid(item) or _bp_stack(item) <= 0
+			if not picked and is_instance_valid(item):
+				# 部分合并后剩余部分再找空位放
+				var free_place: Dictionary = bp_inv.find_free_place(item)
+				if free_place.success:
+					picked = bp_inv.add_item_at(item, free_place.position)
+		else:
+			var free_place2: Dictionary = bp_inv.find_free_place(item)
+			if free_place2.success:
+				picked = bp_inv.add_item_at(item, free_place2.position)
+		if picked:
+			bp_dropped.erase(entry)
+			node.queue_free()
+			_bp_show_toast("拾取 %s" % _bp_item_name(dst if dst != null else item))
+			_save_config()
+		elif time_alive > bp_pickup_warn_t:
+			bp_pickup_warn_t = time_alive + 2.5
+			_bp_show_toast("背包放不下:%s" % _bp_item_name(item))
+
+func _bp_update_dropped(delta: float) -> void:
+	for entry in bp_dropped:
+		var node: Node3D = entry.node
+		if is_instance_valid(node):
+			node.rotation.y += delta * 1.6
+			node.position.y = 0.22 + sin(time_alive * 2.4 + node.position.x) * 0.045
+
+func _bp_serialize_dropped() -> String:
+	var arr: Array = []
+	for entry in bp_dropped:
+		if is_instance_valid(entry.item) and is_instance_valid(entry.node):
+			var d: Dictionary = entry.item.serialize()
+			d["_pos"] = [entry.node.global_position.x, entry.node.global_position.z]
+			arr.append(d)
+	return JSON.stringify(arr)
+
+func _bp_load_dropped() -> void:
+	if bp_dropped_raw == "":
+		return
+	var parsed = JSON.parse_string(bp_dropped_raw)
+	if not (parsed is Array):
+		return
+	var item_script := preload("res://addons/gloot/core/inventory_item.gd")
+	for d in parsed:
+		if not (d is Dictionary):
+			continue
+		var pos_arr: Array = d.get("_pos", [0.0, 2.0])
+		var item = item_script.new()
+		var clean: Dictionary = d.duplicate()
+		clean.erase("_pos")
+		if item.deserialize(clean):
+			_bp_spawn_dropped(item, Vector3(float(pos_arr[0]), 0, float(pos_arr[1])))
+		else:
+			item.free()
+
+# ---- 背包绘制(图标化+品质色边框,文字只作小字辅助) ----
+func _bp_draw() -> void:
+	var vp := bp_canvas.size
+	if vp.x < 10.0:
+		vp = get_viewport().get_visible_rect().size
+	var g := _bp_geom(vp)
+	var cell: float = g.cell
+	var panel: Rect2 = g.panel
+	var origin: Vector2 = g.origin
+	bp_canvas.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.03, 0.04, 0.72))
+	bp_canvas.draw_rect(panel, Color(0.09, 0.10, 0.12, 0.97))
+	bp_canvas.draw_rect(panel, Color(0.98, 0.78, 0.15, 0.85), false, 2.5)
+	bp_canvas.draw_string(font, panel.position + Vector2(24, 42), "背包", HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(0.95, 0.95, 0.92))
+	bp_canvas.draw_string(font, panel.position + Vector2(96, 42), "6×7 · %d 件" % bp_inv.get_item_count(),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.65, 0.7, 0.68))
+	# 网格底
+	for y in BP_ROWS:
+		for x in BP_COLS:
+			var r := Rect2(origin + Vector2(x, y) * cell, Vector2(cell, cell))
+			bp_canvas.draw_rect(r.grow(-1.5), Color(0.14, 0.15, 0.17, 0.95) if (x + y) % 2 == 0 else Color(0.12, 0.13, 0.15, 0.95))
+			bp_canvas.draw_rect(r.grow(-1.5), Color(1, 1, 1, 0.10), false, 1.0)
+	# 拖拽落点预览(绿=可放 红=放不下)
+	if bp_dragging and bp_candidate != null and is_instance_valid(bp_candidate):
+		var target := _bp_drag_target_cell(g)
+		var pr := Rect2(origin + Vector2(target) * cell, Vector2(_bp_preview_size(bp_candidate, bp_drag_rotated)) * cell)
+		var ok := _bp_drop_valid(bp_candidate, target, bp_drag_rotated)
+		bp_canvas.draw_rect(pr.grow(-2), Color(0.35, 0.95, 0.45, 0.28) if ok else Color(1, 0.25, 0.22, 0.32))
+		bp_canvas.draw_rect(pr.grow(-2), Color(0.35, 0.95, 0.45, 0.95) if ok else Color(1, 0.25, 0.22, 0.95), false, 3.0)
+	if bp_reject_t > 0.0:
+		var rr := Rect2(origin + Vector2(bp_reject_rect.position) * cell, Vector2(bp_reject_rect.size) * cell)
+		bp_canvas.draw_rect(rr.grow(-2), Color(1, 0.2, 0.18, 0.30))
+		bp_canvas.draw_rect(rr.grow(-2), Color(1, 0.2, 0.18, 0.95), false, 3.5)
+	# 物品
+	for item in bp_inv.get_items():
+		if bp_dragging and item == bp_candidate:
+			continue
+		_bp_draw_item(item, _bp_item_px_rect(item, g), item == bp_selected, 1.0)
+	if bp_dragging and bp_candidate != null and is_instance_valid(bp_candidate):
+		var sz := Vector2(_bp_preview_size(bp_candidate, bp_drag_rotated)) * cell
+		var off := Vector2(minf(bp_grab_off.x, sz.x - 6.0), minf(bp_grab_off.y, sz.y - 6.0))
+		_bp_draw_item(bp_candidate, Rect2(bp_drag_pos - off, sz), true, 0.92)
+	# 右侧按钮(图标+小字)
+	_bp_draw_side_btn(g.rotate, "rotate", "旋转 R")
+	_bp_draw_side_btn(g.sort, "sort", "整理")
+	_bp_draw_side_btn(g.drop, "drop", "丢弃")
+	# 关闭 ✕
+	var cr: Rect2 = g.close
+	bp_canvas.draw_rect(cr, Color(0.22, 0.24, 0.26, 0.95))
+	bp_canvas.draw_rect(cr, Color(1, 1, 1, 0.35), false, 1.5)
+	bp_canvas.draw_line(cr.position + Vector2(13, 13), cr.position + Vector2(33, 33), Color(0.95, 0.95, 0.92), 4.0)
+	bp_canvas.draw_line(cr.position + Vector2(33, 13), cr.position + Vector2(13, 33), Color(0.95, 0.95, 0.92), 4.0)
+	_bp_draw_detail(g.detail)
+	bp_canvas.draw_string(font, panel.position + Vector2(24, panel.size.y - 12),
+		"拖动整理 · R 旋转 · 长按看详情 · 拖出面板丢弃 · B/Esc 关闭",
+		HORIZONTAL_ALIGNMENT_LEFT, panel.size.x - 48, 16, Color(0.62, 0.66, 0.64))
+	if bp_toast_t > 0.0 and bp_toast != "":
+		var tw := font.get_string_size(bp_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 21).x
+		var tp := Vector2(vp.x * 0.5 - tw * 0.5 - 16, panel.position.y - 46)
+		bp_canvas.draw_rect(Rect2(tp, Vector2(tw + 32, 38)), Color(0.05, 0.06, 0.07, 0.92))
+		bp_canvas.draw_rect(Rect2(tp, Vector2(tw + 32, 38)), Color(0.98, 0.78, 0.15, 0.8), false, 1.5)
+		bp_canvas.draw_string(font, tp + Vector2(16, 27), bp_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, Color(0.95, 0.95, 0.9))
+
+func _bp_draw_item(item, rect: Rect2, selected: bool, alpha: float) -> void:
+	var qc: Color = BP_QUALITY_COLORS[_bp_quality(item)]
+	var r := rect.grow(-3.0)
+	bp_canvas.draw_rect(r, Color(qc.r * 0.22, qc.g * 0.22, qc.b * 0.22, 0.92 * alpha))
+	bp_canvas.draw_rect(r, Color(qc, alpha), false, 3.5 if selected else 2.5)
+	if selected:
+		bp_canvas.draw_rect(r.grow(2.0), Color(1, 1, 1, 0.85 * alpha), false, 1.5)
+	# 品质角标
+	bp_canvas.draw_colored_polygon(PackedVector2Array([r.position, r.position + Vector2(16, 0), r.position + Vector2(0, 16)]), Color(qc, alpha))
+	var icon_rect := Rect2(r.position + Vector2(4, 2), Vector2(r.size.x - 8, r.size.y - 22))
+	_bp_draw_icon(str(item.get_property("icon", "")), icon_rect, Color(0.94, 0.95, 0.93, alpha), qc)
+	bp_canvas.draw_string(font, r.position + Vector2(4, r.size.y - 5), _bp_item_name(item),
+		HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 2, 12, Color(0.92, 0.93, 0.9, alpha))
+	if _bp_stack(item) > 1:
+		var txt := "×%d" % _bp_stack(item)
+		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		bp_canvas.draw_rect(Rect2(Vector2(r.position.x + r.size.x - tw - 8, r.position.y + 2), Vector2(tw + 6, 20)), Color(0, 0, 0, 0.55 * alpha))
+		bp_canvas.draw_string(font, Vector2(r.position.x + r.size.x - tw - 5, r.position.y + 18),
+			txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.88, 0.4, alpha))
+
+func _bp_draw_side_btn(rect: Rect2, kind: String, label: String) -> void:
+	bp_canvas.draw_rect(rect, Color(0.20, 0.22, 0.25, 0.96))
+	bp_canvas.draw_rect(rect, Color(1, 1, 1, 0.28), false, 1.5)
+	var c := rect.position + Vector2(30, rect.size.y * 0.5)
+	var col := Color(0.95, 0.95, 0.92)
+	match kind:
+		"rotate":
+			bp_canvas.draw_arc(c, 15, -0.6, TAU - 1.2, 28, col, 4.0)
+			bp_canvas.draw_colored_polygon(PackedVector2Array([c + Vector2(17, -14), c + Vector2(4, -19), c + Vector2(10, -4)]), col)
+		"sort":
+			for i in 3:
+				var y := c.y - 14 + i * 14
+				bp_canvas.draw_rect(Rect2(Vector2(c.x - 16, y - 4), Vector2(10 + i * 7, 8)), col)
+		"drop":
+			bp_canvas.draw_line(c + Vector2(0, -16), c + Vector2(0, 8), col, 5.0)
+			bp_canvas.draw_line(c + Vector2(-10, -2), c + Vector2(0, 10), col, 5.0)
+			bp_canvas.draw_line(c + Vector2(10, -2), c + Vector2(0, 10), col, 5.0)
+			bp_canvas.draw_line(c + Vector2(-16, 16), c + Vector2(16, 16), col, 4.0)
+	bp_canvas.draw_string(font, rect.position + Vector2(58, rect.size.y * 0.5 + 8), label,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 22, col)
+
+func _bp_draw_detail(rect: Rect2) -> void:
+	bp_canvas.draw_rect(rect, Color(0.12, 0.13, 0.15, 0.96))
+	bp_canvas.draw_rect(rect, Color(1, 1, 1, 0.16), false, 1.5)
+	if bp_selected == null or not is_instance_valid(bp_selected) or not bp_inv.has_item(bp_selected):
+		bp_canvas.draw_string(font, rect.position + Vector2(14, 36), "点一件物品\n看详情", HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 24, 19, Color(0.65, 0.68, 0.66))
+		return
+	var item = bp_selected
+	var qc: Color = BP_QUALITY_COLORS[_bp_quality(item)]
+	var icon_rect := Rect2(rect.position + Vector2(rect.size.x * 0.5 - 42, 4), Vector2(84, 60))
+	_bp_draw_icon(str(item.get_property("icon", "")), icon_rect, Color(0.95, 0.96, 0.94), qc)
+	var y := rect.position.y + 92.0
+	bp_canvas.draw_string(font, Vector2(rect.position.x + 12, y), _bp_item_name(item),
+		HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 24, 23, Color(0.96, 0.96, 0.93))
+	y += 25.0
+	var sz := _bp_preview_size(item, bp_inv.is_item_rotated(item))
+	var slot_name: String = BP_SLOT_NAMES.get(str(item.get_property("slot_type", "")), "物品")
+	bp_canvas.draw_string(font, Vector2(rect.position.x + 12, y),
+		"%s品质 · %s" % [BP_QUALITY_NAMES[_bp_quality(item)], slot_name],
+		HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 24, 18, qc)
+	y += 26.0
+	var stack_txt := " ×%d" % _bp_stack(item) if _bp_stack(item) > 1 else ""
+	bp_canvas.draw_string(font, Vector2(rect.position.x + 12, y),
+		"占格 %d×%d%s" % [sz.x, sz.y, stack_txt], HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 24, 18, Color(0.85, 0.87, 0.84))
+	y += 23.0
+	bp_canvas.draw_string(font, Vector2(rect.position.x + 12, y),
+		"价值 %d" % int(item.get_property("value", 0)), HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 24, 18, Color(1.0, 0.88, 0.4))
+	y += 27.0
+	for line in str(item.get_property("desc", "")).split("\n"):
+		bp_canvas.draw_string(font, Vector2(rect.position.x + 12, y), line,
+			HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 24, 17, Color(0.68, 0.71, 0.69))
+		y += 23.0
+
+func _bp_draw_icon(kind: String, rect: Rect2, col: Color, accent: Color) -> void:
+	# 原创程序绘制图标(不使用任何游戏原图)
+	var c := rect.get_center()
+	var s := minf(rect.size.x, rect.size.y * 1.5) * 0.5
+	match kind:
+		"ammo":
+			for dx in [-0.42, 0.0, 0.42]:
+				var x: float = c.x + float(dx) * s
+				bp_canvas.draw_colored_polygon(PackedVector2Array([
+					Vector2(x - s * 0.16, c.y + s * 0.62), Vector2(x - s * 0.16, c.y - s * 0.18),
+					Vector2(x, c.y - s * 0.72), Vector2(x + s * 0.16, c.y - s * 0.18),
+					Vector2(x + s * 0.16, c.y + s * 0.62)]), Color(0.92, 0.72, 0.3, col.a))
+				bp_canvas.draw_rect(Rect2(Vector2(x - s * 0.16, c.y + s * 0.34), Vector2(s * 0.32, s * 0.1)), Color(0.55, 0.38, 0.16, col.a))
+		"mag":
+			bp_canvas.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-s * 0.34, -s * 0.78), c + Vector2(s * 0.3, -s * 0.78),
+				c + Vector2(s * 0.52, s * 0.62), c + Vector2(s * 0.3, s * 0.78),
+				c + Vector2(-s * 0.28, s * 0.78), c + Vector2(-s * 0.44, -s * 0.4)]), Color(0.32, 0.34, 0.38, col.a))
+			for i in 3:
+				var y := c.y - s * 0.34 + i * s * 0.36
+				bp_canvas.draw_line(Vector2(c.x - s * 0.3, y), Vector2(c.x + s * 0.36, y + s * 0.06), Color(0.75, 0.78, 0.8, col.a), 3.0)
+		"bandage":
+			bp_canvas.draw_circle(c, s * 0.62, Color(0.93, 0.9, 0.82, col.a))
+			bp_canvas.draw_arc(c, s * 0.42, 0, TAU, 32, Color(0.72, 0.66, 0.55, col.a), 4.0)
+			bp_canvas.draw_arc(c, s * 0.2, 0, TAU, 24, Color(0.72, 0.66, 0.55, col.a), 3.0)
+			bp_canvas.draw_rect(Rect2(c + Vector2(s * 0.3, s * 0.42), Vector2(s * 0.62, s * 0.3)), Color(0.93, 0.9, 0.82, col.a))
+		"medkit":
+			var r := Rect2(c - Vector2(s * 0.78, s * 0.58), Vector2(s * 1.56, s * 1.16))
+			bp_canvas.draw_rect(r, Color(0.88, 0.9, 0.88, col.a))
+			bp_canvas.draw_rect(r, Color(0.4, 0.42, 0.44, col.a), false, 3.0)
+			bp_canvas.draw_line(c + Vector2(-s * 0.3, -s * 0.58), c + Vector2(-s * 0.3, -s * 0.82), Color(0.4, 0.42, 0.44, col.a), 5.0)
+			bp_canvas.draw_line(c + Vector2(s * 0.3, -s * 0.58), c + Vector2(s * 0.3, -s * 0.82), Color(0.4, 0.42, 0.44, col.a), 5.0)
+			bp_canvas.draw_line(c + Vector2(-s * 0.3, -s * 0.82), c + Vector2(s * 0.3, -s * 0.82), Color(0.4, 0.42, 0.44, col.a), 5.0)
+			var red := Color(0.92, 0.25, 0.22, col.a)
+			bp_canvas.draw_rect(Rect2(c - Vector2(s * 0.14, s * 0.42), Vector2(s * 0.28, s * 0.84)), red)
+			bp_canvas.draw_rect(Rect2(c - Vector2(s * 0.42, s * 0.14), Vector2(s * 0.84, s * 0.28)), red)
+		"pills":
+			bp_canvas.draw_rect(Rect2(c - Vector2(s * 0.42, s * 0.72), Vector2(s * 0.84, s * 1.44)), Color(0.9, 0.55, 0.2, col.a))
+			bp_canvas.draw_rect(Rect2(c - Vector2(s * 0.42, s * 0.72), Vector2(s * 0.84, s * 0.3)), Color(0.95, 0.95, 0.92, col.a))
+			bp_canvas.draw_circle(c + Vector2(0, s * 0.18), s * 0.26, Color(0.97, 0.97, 0.94, col.a))
+			bp_canvas.draw_line(c + Vector2(-s * 0.18, s * 0.36), c + Vector2(s * 0.18, s * 0.0), Color(0.9, 0.55, 0.2, col.a), 4.0)
+		"reddot":
+			bp_canvas.draw_arc(c + Vector2(0, -s * 0.14), s * 0.52, 0, TAU, 36, Color(0.25, 0.27, 0.3, col.a), 9.0)
+			bp_canvas.draw_circle(c + Vector2(0, -s * 0.14), s * 0.13, Color(1, 0.16, 0.14, col.a))
+			bp_canvas.draw_rect(Rect2(c + Vector2(-s * 0.12, s * 0.34), Vector2(s * 0.24, s * 0.3)), Color(0.25, 0.27, 0.3, col.a))
+			bp_canvas.draw_rect(Rect2(c + Vector2(-s * 0.5, s * 0.6), Vector2(s * 1.0, s * 0.18)), Color(0.25, 0.27, 0.3, col.a))
+		"scope":
+			var r2 := Rect2(c - Vector2(s * 0.92, s * 0.3), Vector2(s * 1.84, s * 0.6))
+			bp_canvas.draw_rect(r2, Color(0.24, 0.26, 0.29, col.a))
+			bp_canvas.draw_circle(c + Vector2(s * 0.92, 0), s * 0.34, Color(0.35, 0.65, 0.85, col.a))
+			bp_canvas.draw_circle(c + Vector2(s * 0.92, 0), s * 0.16, Color(0.75, 0.92, 1, col.a))
+			bp_canvas.draw_rect(Rect2(c + Vector2(-s * 0.16, -s * 0.62), Vector2(s * 0.32, s * 0.34)), Color(0.24, 0.26, 0.29, col.a))
+			bp_canvas.draw_rect(Rect2(c + Vector2(-s * 0.3, s * 0.3), Vector2(s * 0.6, s * 0.2)), Color(0.24, 0.26, 0.29, col.a))
+			bp_canvas.draw_line(c + Vector2(-s * 0.92, 0), c + Vector2(s * 0.5, 0), Color(0.85, 0.88, 0.9, col.a), 3.0)
+		"grip":
+			bp_canvas.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-s * 0.3, -s * 0.8), c + Vector2(s * 0.42, -s * 0.8),
+				c + Vector2(s * 0.18, s * 0.72), c + Vector2(-s * 0.42, s * 0.72)]), Color(0.3, 0.32, 0.35, col.a))
+			for i in 3:
+				var y := c.y - s * 0.36 + i * s * 0.38
+				bp_canvas.draw_line(Vector2(c.x - s * 0.3, y), Vector2(c.x + s * 0.3, y), Color(0.72, 0.75, 0.78, col.a), 4.0)
+		"suppressor":
+			var r3 := Rect2(c - Vector2(s * 0.34, s * 0.86), Vector2(s * 0.68, s * 1.72))
+			bp_canvas.draw_rect(r3, Color(0.28, 0.3, 0.33, col.a))
+			bp_canvas.draw_circle(c + Vector2(0, -s * 0.86), s * 0.2, Color(0.12, 0.13, 0.15, col.a))
+			for i in 4:
+				var y := c.y - s * 0.5 + i * s * 0.34
+				bp_canvas.draw_line(Vector2(c.x - s * 0.34, y), Vector2(c.x + s * 0.34, y), Color(0.68, 0.71, 0.74, col.a), 3.0)
+		"vest":
+			bp_canvas.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-s * 0.62, -s * 0.82), c + Vector2(-s * 0.24, -s * 0.82),
+				c + Vector2(-s * 0.18, -s * 0.44), c + Vector2(s * 0.18, -s * 0.44),
+				c + Vector2(s * 0.24, -s * 0.82), c + Vector2(s * 0.62, -s * 0.82),
+				c + Vector2(s * 0.72, s * 0.82), c + Vector2(-s * 0.72, s * 0.82)]), Color(0.34, 0.4, 0.3, col.a))
+			for i in 2:
+				for j in 2:
+					var pr := Rect2(c + Vector2(-s * 0.52 + j * s * 0.56, -s * 0.1 + i * s * 0.48), Vector2(s * 0.44, s * 0.36))
+					bp_canvas.draw_rect(pr, Color(0.24, 0.29, 0.21, col.a))
+					bp_canvas.draw_rect(pr, Color(0.62, 0.68, 0.55, col.a), false, 2.0)
+		"watch":
+			var gold := Color(0.95, 0.76, 0.28, col.a)
+			bp_canvas.draw_rect(Rect2(c - Vector2(s * 0.2, s * 0.92), Vector2(s * 0.4, s * 1.84)), Color(0.55, 0.4, 0.18, col.a))
+			bp_canvas.draw_circle(c, s * 0.56, gold)
+			bp_canvas.draw_circle(c, s * 0.44, Color(0.97, 0.95, 0.88, col.a))
+			bp_canvas.draw_line(c, c + Vector2(0, -s * 0.32), Color(0.25, 0.22, 0.15, col.a), 4.0)
+			bp_canvas.draw_line(c, c + Vector2(s * 0.26, s * 0.1), Color(0.25, 0.22, 0.15, col.a), 4.0)
+		"file":
+			var r4 := Rect2(c - Vector2(s * 0.58, s * 0.84), Vector2(s * 1.16, s * 1.68))
+			bp_canvas.draw_rect(r4, Color(0.85, 0.8, 0.62, col.a))
+			bp_canvas.draw_rect(Rect2(r4.position, Vector2(r4.size.x, s * 0.34)), Color(0.78, 0.22, 0.2, col.a))
+			for i in 4:
+				var y := c.y - s * 0.22 + i * s * 0.3
+				bp_canvas.draw_line(Vector2(c.x - s * 0.4, y), Vector2(c.x + s * 0.4, y), Color(0.45, 0.42, 0.34, col.a), 3.0)
+			bp_canvas.draw_circle(c + Vector2(s * 0.34, s * 0.56), s * 0.2, Color(0.78, 0.22, 0.2, col.a))
+		"gpu":
+			var r5 := Rect2(c - Vector2(s * 0.88, s * 0.62), Vector2(s * 1.76, s * 1.24))
+			bp_canvas.draw_rect(r5, Color(0.2, 0.22, 0.26, col.a))
+			bp_canvas.draw_rect(r5, Color(0.62, 0.66, 0.7, col.a), false, 3.0)
+			for dx in [-0.44, 0.44]:
+				var fc := c + Vector2(float(dx) * s, -s * 0.05)
+				bp_canvas.draw_arc(fc, s * 0.36, 0, TAU, 28, Color(0.78, 0.82, 0.86, col.a), 4.0)
+				for k in 3:
+					var ang := k * TAU / 3.0 + 0.5
+					bp_canvas.draw_line(fc, fc + Vector2(cos(ang), sin(ang)) * s * 0.32, Color(0.78, 0.82, 0.86, col.a), 5.0)
+				bp_canvas.draw_circle(fc, s * 0.09, Color(0.9, 0.92, 0.94, col.a))
+			bp_canvas.draw_rect(Rect2(c + Vector2(-s * 0.7, s * 0.62), Vector2(s * 1.1, s * 0.16)), Color(0.92, 0.72, 0.3, col.a))
+		"ruby":
+			bp_canvas.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-s * 0.62, -s * 0.3), c + Vector2(-s * 0.3, -s * 0.72),
+				c + Vector2(s * 0.3, -s * 0.72), c + Vector2(s * 0.62, -s * 0.3),
+				c + Vector2(0, s * 0.82)]), Color(0.88, 0.16, 0.24, col.a))
+			bp_canvas.draw_line(c + Vector2(-s * 0.62, -s * 0.3), c + Vector2(s * 0.62, -s * 0.3), Color(1, 0.75, 0.78, col.a), 3.0)
+			bp_canvas.draw_line(c + Vector2(-s * 0.3, -s * 0.72), c + Vector2(0, s * 0.82), Color(1, 0.6, 0.64, col.a), 2.5)
+			bp_canvas.draw_line(c + Vector2(s * 0.3, -s * 0.72), c + Vector2(0, s * 0.82), Color(1, 0.6, 0.64, col.a), 2.5)
+		_:
+			bp_canvas.draw_rect(Rect2(c - Vector2(s, s) * 0.7, Vector2(s, s) * 1.4), Color(accent, col.a))
+
 func _run_capture() -> void:
 	await get_tree().create_timer(1.2).timeout
 	if keytest:
@@ -2822,6 +3645,18 @@ func _run_capture() -> void:
 		elif shot_mode == "leanr":
 			touch_held["lean_right"] = true
 		await get_tree().create_timer(0.9).timeout
+	if shot_mode == "backpackdrag":
+		# 模拟拖拽中:急救包拖到右下空位,落点绿框预览
+		var gshot := _bp_geom(get_viewport().get_visible_rect().size)
+		var med = bp_inv.get_item_by_id("medkit")
+		bp_selected = med
+		bp_candidate = med
+		bp_dragging = true
+		bp_drag_rotated = false
+		bp_grab_off = Vector2(gshot.cell, gshot.cell) * 0.5
+		bp_drag_pos = gshot.origin + Vector2(4.6, 5.6) * gshot.cell
+		bp_canvas.queue_redraw()
+		await get_tree().create_timer(0.4).timeout
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	var path := OS.get_environment("MOVESIM_SHOT")
@@ -3281,6 +4116,112 @@ func _key_test() -> void:
 	if swing_t <= 0.0:
 		fails.append("knife swing failed")
 	_equip_gun(0)
+	# 12) 背包(GLoot v2.4.13):占格/旋转/放不下拒绝/堆叠合并/拖拽/B键开关/丢弃拾取/存档往返
+	var bp_snapshot := JSON.stringify(bp_inv.serialize())
+	var bp_dropped_snapshot := _bp_serialize_dropped()
+	_bp_reset_initial()
+	_save_config()
+	if bp_inv.size != Vector2i(6, 7) or bp_inv.get_item_count() != 17:
+		fails.append("backpack initial size/count %s %d" % [str(bp_inv.size), bp_inv.get_item_count()])
+	var vest_item = bp_inv.get_item_by_id("vest")
+	if vest_item == null or bp_inv.get_item_size(vest_item) != Vector2i(2, 3):
+		fails.append("vest not 2x3")
+	var scope_item = bp_inv.get_item_by_id("att_scope4x")
+	if scope_item == null or str(scope_item.get_property("slot_type", "")) != "optic":
+		fails.append("scope slot_type metadata missing")
+	# 旋转:四倍镜 2x1 -> 拖到空位并旋转成 1x2,再转回原位
+	if not _bp_try_move(scope_item, Vector2i(2, 5), true) or bp_inv.get_item_size(scope_item) != Vector2i(1, 2) \
+			or bp_inv.get_item_position(scope_item) != Vector2i(2, 5):
+		fails.append("scope rotate-move failed size=%s pos=%s" % [str(bp_inv.get_item_size(scope_item)), str(bp_inv.get_item_position(scope_item))])
+	if not _bp_try_move(scope_item, Vector2i(2, 2), false) or bp_inv.get_item_size(scope_item) != Vector2i(2, 1):
+		fails.append("scope rotate back failed")
+	# 放不下拒绝:急救包往战术背心位置放,必须拒绝且位置不变
+	var med_item = bp_inv.get_item_by_id("medkit")
+	if _bp_try_move(med_item, Vector2i(0, 0), false) or bp_inv.get_item_position(med_item) != Vector2i(2, 0):
+		fails.append("occupied cell not rejected")
+	if _bp_try_move(med_item, Vector2i(5, 6), false):
+		fails.append("out of bounds not rejected")
+	# 堆叠合并:两堆 5.56(40+25)拖到一起变一堆 65
+	var ammo_stacks: Array = bp_inv.get_items_by_id("ammo_556")
+	if ammo_stacks.size() != 2:
+		fails.append("ammo_556 stacks %d" % ammo_stacks.size())
+	else:
+		var dst_ammo = ammo_stacks[0]
+		var src_ammo = ammo_stacks[1]
+		if not _bp_try_move(src_ammo, bp_inv.get_item_position(dst_ammo), false):
+			fails.append("ammo merge failed")
+		elif bp_inv.get_items_by_id("ammo_556").size() != 1 or _bp_stack(dst_ammo) != 65:
+			fails.append("ammo merge result stacks=%d size=%d" % [bp_inv.get_items_by_id("ammo_556").size(), _bp_stack(dst_ammo)])
+	# B 键打开 + 指针拖拽绷带到右下空位 + B 关闭,关闭后层不吞触摸
+	_key_event(KEY_B, true)
+	await get_tree().create_timer(0.15).timeout
+	_key_event(KEY_B, false)
+	if not bp_open or not bp_canvas.visible:
+		fails.append("B did not open backpack")
+	var bpg := _bp_geom(get_viewport().get_visible_rect().size)
+	var bandage_item = bp_inv.get_item_by_id("bandage")
+	var bandage_center: Vector2 = _bp_item_px_rect(bandage_item, bpg).get_center()
+	var target_center: Vector2 = bpg.origin + Vector2(5.5, 6.5) * bpg.cell
+	_bp_pointer_down(bandage_center)
+	_bp_pointer_move((bandage_center + target_center) * 0.5)
+	_bp_pointer_move(target_center)
+	_bp_pointer_up(target_center)
+	if bp_inv.get_item_position(bandage_item) != Vector2i(5, 6):
+		fails.append("drag bandage failed pos=%s" % str(bp_inv.get_item_position(bandage_item)))
+	_key_event(KEY_B, true)
+	await get_tree().create_timer(0.15).timeout
+	_key_event(KEY_B, false)
+	if bp_open or bp_canvas.visible or bp_canvas.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		fails.append("backpack close/mouse_filter audit failed")
+	# 关背包后第一次鼠标点击只重新捕获不开火,第二次正常开火
+	ammo = 30
+	before = shots_fired
+	_mouse_event(MOUSE_BUTTON_LEFT, true)
+	await get_tree().create_timer(0.4).timeout
+	_mouse_event(MOUSE_BUTTON_LEFT, false)
+	await get_tree().create_timer(0.1).timeout
+	if shots_fired != before:
+		fails.append("recapture click fired")
+	_mouse_event(MOUSE_BUTTON_LEFT, true)
+	await get_tree().create_timer(0.5).timeout
+	_mouse_event(MOUSE_BUTTON_LEFT, false)
+	await get_tree().create_timer(0.1).timeout
+	if shots_fired <= before:
+		fails.append("fire after backpack close failed")
+	# 丢弃到脚边(地面可见)再走过去拾取
+	var ruby_item = bp_inv.get_item_by_id("ruby")
+	_bp_drop_item(ruby_item)
+	if bp_inv.has_item(ruby_item) or bp_dropped.is_empty():
+		fails.append("drop ruby failed")
+	else:
+		var drop_node: Node3D = bp_dropped[bp_dropped.size() - 1].node
+		player.global_position = Vector3(drop_node.global_position.x, 0.1, drop_node.global_position.z)
+		player.velocity = Vector3.ZERO
+		_bp_try_pickups(true)
+		if bp_inv.get_item_by_id("ruby") == null:
+			fails.append("pickup ruby failed")
+	# GLoot 序列化往返 + 存档文件含背包数据
+	var tmp_inv = BPInvScript.new()
+	add_child(tmp_inv)
+	if not tmp_inv.deserialize(JSON.parse_string(JSON.stringify(bp_inv.serialize()))) \
+			or tmp_inv.get_item_count() != bp_inv.get_item_count() or tmp_inv.size != Vector2i(6, 7):
+		fails.append("gloot serialize roundtrip failed")
+	tmp_inv.queue_free()
+	var cfg_bp := ConfigFile.new()
+	if cfg_bp.load("user://movesim.cfg") != OK or not cfg_bp.has_section_key("backpack", "data"):
+		fails.append("backpack not in save cfg")
+	# 恢复测试前背包/掉落物,不污染存档
+	bp_inv.deserialize(JSON.parse_string(bp_snapshot))
+	for entry in bp_dropped:
+		if is_instance_valid(entry.node):
+			entry.node.queue_free()
+		if is_instance_valid(entry.item):
+			entry.item.queue_free()
+	bp_dropped.clear()
+	bp_dropped_raw = bp_dropped_snapshot
+	_bp_load_dropped()
+	bp_selected = null
+	_save_config()
 	print("KEYTEST shots=%d fails=%s" % [shots_fired, str(fails)])
 	print("KEYTEST PASS" if fails.is_empty() else "KEYTEST FAIL")
 	get_tree().quit()
