@@ -1,5 +1,8 @@
 extends Node3D
-## 移动模拟器 MoveSim 0.1.20
+## 移动模拟器 MoveSim2 0.1.21(独立包 com.lk.movesim2,不覆盖旧版 com.lk.movesim)
+## 0.1.21: 枪+手模换 Project A2B 免费 Core Pack(Vanguard红点/Mongrel四倍ACOG/AK-47机瞄+M9刀,机器人双臂)
+## 动画用 A2B 自带 JSON clips(equip/idle/fire/reload/inspect/unequip),双手按 grip/support socket 定位+每枪手指姿态
+## 疾跑持枪套用旧版姿势逻辑;后续背包/搜索/改枪分阶段加进本新版,不在本次
 ## 0.1.20: 按 LK 要求删除原 AK 长枪与 SCAR 开镜贴图;阵容 SCAR/AUG/AKS-74U+M9刀,SCAR 开镜恢复模型红点(枪身/手模可见)
 ## 0.1.17: 脚步音效重上,每种7-8段不同步段随机不重复;后坐力 74U最大 SCAR居中 AUG最小
 ## 0.1.14: 逐枪瞄具按参考 SCAR开放式红点/AUG四倍大圆镜筒十字红点/AK机瞄左手扶护木
@@ -11,31 +14,29 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.20"
+const VERSION := "0.1.21"
 
 # ---------- 数据驱动武器表 ----------
-# lh_swing / lh_ads_swing: 左上臂额外旋转(度),按枪调左手扶护木(Grok 版合并)
+# A2B 坐标:+Z 枪口 +X 枪左;eye/attach_pos/muzzle 为 A2B 空间,ads 为 gun_root 空间
 const GUNS := [
-	{"name": "SCAR-L", "path": "res://assets/models/scar/scar.glb", "scale": 0.0626, "rot_y": 0.0,
-		"off": Vector3(0, 0.02, -0.10), "sight_y": 0.085, "lh_z": -0.36,
-		"ads": Vector3(0.0, -0.155, -0.54), "ads_fov": 62.0, "reddot": true, "ads_scale": 0.82,
-		"lh_swing": Vector3(5, -6, -38), "lh_ads_swing": Vector3(10, -12, -22),
-		"rpm": 625.0, "mag": 30, "kick": 0.58},
-	{"name": "AUG A3", "path": "res://assets/models/aug/aug.glb", "scale": 0.093, "rot_y": 0.0,
-		"off": Vector3(0, 0.0, -0.02), "sight_y": 0.11, "lh_z": -0.28,
-		"ads": Vector3(0.0, -0.095, -0.52), "ads_fov": 38.0, "optic": true, "ads_scale": 0.88,
-		"lh_swing": Vector3(3, -4, -34), "lh_ads_swing": Vector3(8, -10, -20),
-		"rpm": 680.0, "mag": 30, "kick": 0.38},
-	{"name": "AKS-74U", "path": "res://assets/models/ak74u/ak74u.glb", "scale": 0.0655, "rot_y": 180.0,
-		"off": Vector3(0, 0.03, 0.02), "sight_y": 0.07, "lh_z": -0.26,
-		"ads": Vector3(0.0, -0.105, -0.40), "ads_fov": 52.0, "ads_scale": 1.08,
-		"lh_swing": Vector3(6, 0, -40), "lh_ads_swing": Vector3(12, -8, -24),
-		"rpm": 700.0, "mag": 30, "kick": 0.78},
-	{"name": "M9刺刀", "path": "", "scale": 1.0, "rot_y": 0.0, "knife": true,
-		"off": Vector3(0, 0, 0), "sight_y": 0.0, "lh_z": -0.20,
-		"ads": Vector3(0.12, -0.14, -0.36), "ads_fov": 75.0, "ads_scale": 1.0,
-		"lh_swing": Vector3(-8, 25, -12), "lh_ads_swing": Vector3(-8, 25, -12),
-		"rpm": 130.0, "mag": 0, "kick": 0.0},
+	{"name": "Vanguard", "id": "vanguard", "path": "res://assets/models/a2b/vanguard.glb",
+		"attach": "res://assets/models/a2b/red_dot.glb", "attach_pos": Vector3(0, 0.026, -0.11),
+		"eye": Vector3(0, 0.05, -0.283), "muzzle": Vector3(0, 0, 0.362),
+		"ads": Vector3(0.0, -0.046, -0.20), "ads_fov": 52.0, "reddot": true, "ads_scale": 0.92,
+		"rpm": 750.0, "mag": 30, "kick": 0.50, "reload": 2.3},
+	{"name": "Mongrel", "id": "mongrel", "path": "res://assets/models/a2b/mongrel.glb",
+		"attach": "res://assets/models/a2b/acog.glb", "attach_pos": Vector3(0, 0.038, -0.118),
+		"eye": Vector3(0, 0.068, -0.243), "muzzle": Vector3(0, 0, 0.396),
+		"ads": Vector3(0.0, -0.063, -0.16), "ads_fov": 38.0, "optic": true, "ads_scale": 0.92,
+		"rpm": 640.0, "mag": 30, "kick": 0.38, "reload": 2.45},
+	{"name": "AK-47", "id": "ak47", "path": "res://assets/models/a2b/ak47.glb",
+		"attach": "", "attach_pos": Vector3.ZERO,
+		"eye": Vector3(0, 0.054, -0.20), "muzzle": Vector3(0, 0, 0.402),
+		"ads": Vector3(0.0, -0.050, -0.12), "ads_fov": 48.0, "ads_scale": 0.92,
+		"rpm": 600.0, "mag": 30, "kick": 0.78, "reload": 2.4},
+	{"name": "M9刺刀", "id": "knife", "path": "", "knife": true,
+		"ads": Vector3(0.12, -0.14, -0.36), "ads_fov": 75.0, "ads_scale": 0.92,
+		"rpm": 130.0, "mag": 0, "kick": 0.0, "reload": 0.0},
 ]
 
 # ---------- 动作与默认绑定 ----------
@@ -56,12 +57,22 @@ const ACTIONS := [
 	["reload", "换弹", "key", KEY_R],
 	["next_weapon", "切枪(滚轮也可)", "key", KEY_TAB],
 	["knife", "M9刺刀", "key", KEY_3],
+	["inspect", "检视武器", "key", KEY_I],
 	["menu", "绑定/设置", "key", KEY_ESCAPE],
 ]
 
 var bindings := {}          # action -> {"kind":..., "code":int}
-var hand_model := 0  # 0=GDQuest现成动画 1=Ayush整套AK(手+枪一体) 2=无手模;旧IK手模已删除(拧手)
-const HAND_NAMES := ["手模1 GDQuest", "手模2 Ayush整套AK", "无手模"]
+# A2B 机器人双臂(截取自 scout_hands 整身,只留双臂);双手按枪 grip/support socket 定位
+var a2b_root: Node3D
+var arms_root: Node3D
+var arm_nodes := {}       # upper_arm_l/forearm_l/hand_l/... -> Node3D
+var gun_parts := {}       # A2B 枪部件名 -> Node3D
+var gun_rest := {}        # 部件名 -> rest position
+var gun_clips := {}       # clip名 -> 解析后的 JSON
+var clip_name := ""
+var clip_t := 0.0
+var grip_socket: Node3D
+var support_socket: Node3D
 var sprint_dist := 110.0  # 疾跑点离轮盘中心的距离(px,设置可调60..220);触摸越过疾跑点即疾跑
 var mouse_mode_opt := 0       # 0=指针捕获 1=隐藏并边缘回中(安卓捕获失效兜底)
 var sprint_t := 0.0           # 战术疾跑姿态混合
@@ -73,11 +84,6 @@ var warp_ignore := false      # 边缘回中后忽略一次鼠标移动事件
 var scope_vp: SubViewport
 var scope_cam: Camera3D
 var scope_rect: TextureRect
-var gdquest_root: Node3D
-var gdquest_anim: AnimationPlayer
-var ayush_root: Node3D
-var ayush_anim: AnimationPlayer
-var hand_anim_state := ""
 var sway_amount := 1.0      # 视角摇晃强度 0..1
 var mouse_sens := 0.0022
 var ads_sens_mul := 0.55    # ADS 灵敏度与腰射分开(借鉴思路)
@@ -90,25 +96,13 @@ var gun_model: Node3D
 var muzzle: Node3D
 var flash_light: OmniLight3D
 var flash_quad: MeshInstance3D
-# 手模(《黑域》现有素材,raidpoint 无手模):双骨 IK + 手指卷曲,手跟枪一起摇晃
-var arms_root: Node3D
-var skeleton: Skeleton3D
-var bone_idx := {}
-var bone_rest_rot := {}
-var bone_rest_basis := {}
-var rh_target: Node3D
-var lh_target: Node3D
-var curl_cur := {"L": [38.0, 46.0, 52.0, 58.0, 12.0], "R": [68.0, 138.0, 148.0, 156.0, 46.0]}
-
 var yaw := 0.0
 var pitch := 0.0
 var vel_y := 0.0
 var jump_buffer := 0.0
 var coyote := 0.0
 var reload_total := 2.2
-var reload_mag: MeshInstance3D
 var knife_root: Node3D
-var scope_model: Node3D
 var swing_t := 0.0  # 挥砍动画剩余时间
 var swing_total := 0.46
 var switch_t := 0.0  # 切枪过渡剩余时间:新枪从下方抬起入画
@@ -273,13 +267,7 @@ func _load_config() -> void:
 					bindings[act] = {"kind": parts[0], "code": int(parts[1])}
 		sway_amount = clampf(float(cfg.get_value("set", "sway", 1.0)), 0.0, 1.0)
 		mouse_sens = clampf(float(cfg.get_value("set", "sens", 0.0022)), 0.0005, 0.008)
-		if cfg.has_section_key("set", "hand3"):
-			hand_model = clampi(int(cfg.get_value("set", "hand3", 0)), 0, 2)
-		elif cfg.has_section_key("set", "hand2"):
-			# 旧档迁移:0黑域IK/1GDQuest->0, 2Ayush->1, 3无->2
-			hand_model = [0, 0, 1, 2][clampi(int(cfg.get_value("set", "hand2", 0)), 0, 3)]
-		else:
-			hand_model = 2 if int(cfg.get_value("set", "hand", 0)) == 1 else 0
+		# 旧手模设置键(hand/hand2/hand3)直接忽略:0.1.21 起只有 A2B 手模
 		sprint_dist = clampf(float(cfg.get_value("set", "sprint_dist", 110.0)), 60.0, 220.0)
 		mouse_mode_opt = clampi(int(cfg.get_value("set", "mouse_mode", 0)), 0, 1)
 		ads_mode = clampi(int(cfg.get_value("set", "ads_mode", 2)), 0, 2)
@@ -316,7 +304,6 @@ func _save_config() -> void:
 		cfg.set_value("bind", act, "%s:%d" % [bindings[act].kind, int(bindings[act].code)])
 	cfg.set_value("set", "sway", sway_amount)
 	cfg.set_value("set", "sens", mouse_sens)
-	cfg.set_value("set", "hand3", hand_model)
 	cfg.set_value("set", "sprint_dist", sprint_dist)
 	cfg.set_value("set", "mouse_mode", mouse_mode_opt)
 	cfg.set_value("set", "ads_mode", ads_mode)
@@ -579,143 +566,189 @@ func _build_player() -> void:
 	flash_quad.visible = false
 	muzzle.add_child(flash_quad)
 
-	# 手部目标(枪根坐标系):右手握把、左手护木(每枪 lh_z 不同)
-	rh_target = Node3D.new()
-	rh_target.position = Vector3(0.01, -0.015, 0.02)
-	rh_target.transform.basis = _hand_basis(Vector3(0.85, -0.35, 0.25), Vector3(0.1, -0.55, -0.82))
-	gun_root.add_child(rh_target)
-	lh_target = Node3D.new()
-	lh_target.position = Vector3(-0.02, -0.045, -0.44)
-	lh_target.transform.basis = _hand_basis(Vector3(-0.25, 0.92, 0.15), Vector3(0.85, 0.1, -0.45))
-	gun_root.add_child(lh_target)
-	# 0.1.2:删除自写 IK 手模(手腕手指拧成麻花),只套现成动画
-	_build_github_arms()
+	# A2B 枪根:转 180 度把 A2B +Z 枪口对齐相机 -Z
+	a2b_root = Node3D.new()
+	a2b_root.rotation_degrees = Vector3(0, 180, 0)
+	gun_root.add_child(a2b_root)
+	_build_a2b_arms()
 
-	# 换弹用复刻弹匣(原枪模弹匣无独立节点,左手拔/插时用它表现分离)
-	reload_mag = MeshInstance3D.new()
-	var mm := BoxMesh.new()
-	mm.size = Vector3(0.035, 0.16, 0.07)
-	mm.material = _mat(Color(0.12, 0.12, 0.13), 0.6, 0.3)
-	reload_mag.mesh = mm
-	reload_mag.visible = false
-	gun_root.add_child(reload_mag)
-
-func _build_github_arms() -> void:
-	# 手模1:GDQuest godot-4-FPS-arms,素材 CC-BY-NC-SA 4.0(署名见设置页)
-	var gscene := load("res://assets/models/gdquest_arms/fps_arms.glb") as PackedScene
-	if gscene:
-		gdquest_root = gscene.instantiate() as Node3D
-		# 手相对枪根:略后、略下,缩小到与枪模匹配,减少巨掌穿模
-		gdquest_root.position = Vector3(0.04, -0.028, -0.06)
-		gdquest_root.rotation_degrees = Vector3(4, 0, 0)
-		gdquest_root.scale = Vector3.ONE * 0.31
-		gun_root.add_child(gdquest_root)
-		var aps := gdquest_root.find_children("*", "AnimationPlayer", true, false)
-		gdquest_anim = aps[0] if aps.size() > 0 else null
-		if gdquest_anim:
-			# 手动推进动画,之后再叠左上臂前摆,否则动画每帧覆盖骨骼偏移
-			gdquest_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-		# 顶点色重映射:皮肤偏暖、战术手套深灰、袖子军绿;略加对比避免一团糊
-		var gsh := Shader.new()
-		gsh.code = """shader_type spatial;
-render_mode diffuse_lambert, specular_schlick_ggx, cull_back;
-void fragment() {
-	vec3 c = COLOR.rgb;
-	vec3 skin = vec3(0.72, 0.52, 0.40);
-	vec3 glove = vec3(0.10, 0.11, 0.10);
-	vec3 sleeve = vec3(0.28, 0.30, 0.24);
-	vec3 alb = sleeve;
-	float rough = 0.72;
-	if (c.r > c.g + 0.05 && c.r > c.b + 0.05) {
-		alb = skin;
-		rough = 0.68;
-	} else if (c.b >= c.r && c.b > c.g) {
-		alb = glove;
-		rough = 0.88;
+func _build_a2b_arms() -> void:
+	# Project A2B 免费 Core Pack 机器人双臂(许可:可商用,不可转售资产本身)
+	var scene := load("res://assets/models/a2b/arms.glb") as PackedScene
+	if scene == null:
+		return
+	arms_root = scene.instantiate() as Node3D
+	arms_root.rotation_degrees = Vector3(0, 180, 0)  # A2B 朝向 +Z -> 相机 -Z
+	gun_root.add_child(arms_root)
+	for nm in ["upper_arm_l", "forearm_l", "hand_l", "upper_arm_r", "forearm_r", "hand_r"]:
+		arm_nodes[nm] = arms_root.find_child(nm, true, false)
+	# arms.glb 截取时丢了 rig 静止偏移(节点全在原点),按 A2B rig.json 恢复,否则手/手指全叠在肩点看不见
+	var rest := {
+		"forearm_l": Vector3(0.0, -0.29, 0.0), "forearm_r": Vector3(0.0, -0.29, 0.0),
+		"hand_l": Vector3(0.0, -0.27, 0.0), "hand_r": Vector3(0.0, -0.27, 0.0),
+		"index_a_l": Vector3(-0.007, -0.114, 0.037), "index_a_r": Vector3(0.007, -0.114, 0.037),
+		"index_b_l": Vector3(0.0, -0.049, 0.0), "index_b_r": Vector3(0.0, -0.049, 0.0),
+		"index_c_l": Vector3(0.0, -0.021, 0.0), "index_c_r": Vector3(0.0, -0.021, 0.0),
+		"middle_a_l": Vector3(-0.007, -0.117, 0.015), "middle_a_r": Vector3(0.007, -0.117, 0.015),
+		"middle_b_l": Vector3(0.0, -0.053, 0.0), "middle_b_r": Vector3(0.0, -0.053, 0.0),
+		"middle_c_l": Vector3(0.0, -0.022, 0.0), "middle_c_r": Vector3(0.0, -0.022, 0.0),
+		"ring_a_l": Vector3(-0.007, -0.115, -0.007), "ring_a_r": Vector3(0.007, -0.115, -0.007),
+		"ring_b_l": Vector3(0.0, -0.05, 0.0), "ring_b_r": Vector3(0.0, -0.05, 0.0),
+		"ring_c_l": Vector3(0.0, -0.021, 0.0), "ring_c_r": Vector3(0.0, -0.021, 0.0),
+		"little_a_l": Vector3(-0.007, -0.109, -0.0275), "little_a_r": Vector3(0.007, -0.109, -0.0275),
+		"little_b_l": Vector3(0.0, -0.042, 0.0), "little_b_r": Vector3(0.0, -0.042, 0.0),
+		"little_c_l": Vector3(0.0, -0.017, 0.0), "little_c_r": Vector3(0.0, -0.017, 0.0),
+		"thumb_a_l": Vector3(-0.017, -0.0435, 0.058), "thumb_a_r": Vector3(0.017, -0.0435, 0.058),
+		"thumb_b_l": Vector3(0.0, -0.0475329, 0.0066803), "thumb_b_r": Vector3(0.0, -0.0475329, 0.0066803),
+		"thumb_c_l": Vector3(0.0, -0.0336691, 0.0047319), "thumb_c_r": Vector3(0.0, -0.0336691, 0.0047319),
 	}
-	ALBEDO = alb;
-	ROUGHNESS = rough;
-	METALLIC = 0.0;
-}"""
-		var gmat := ShaderMaterial.new()
-		gmat.shader = gsh
-		for mi in gdquest_root.find_children("*", "MeshInstance3D", true, false):
-			mi.layers = 2
-			mi.material_override = gmat
-			mi.extra_cull_margin = 16384.0
-			mi.custom_aabb = AABB(Vector3(-3, -3, -3), Vector3(6, 6, 6))
-	# 手模2:Ayush FPS-Arms-3D / Cransh "FPS AK-74m animations" CC-BY-4.0
-	# 整套使用:手+AK+弹匣一体原动画,不拆不藏,握持以原动画为准
-	var ascene := load("res://assets/models/ayush_arms/scene.gltf") as PackedScene
-	if ascene:
-		ayush_root = ascene.instantiate() as Node3D
-		ayush_root.position = Vector3(0.07, -0.11, -0.13)
-		ayush_root.rotation_degrees = Vector3(2, 180, 0)
-		ayush_root.scale = Vector3.ONE * 0.24
-		gun_root.add_child(ayush_root)
-		var aps2 := ayush_root.find_children("*", "AnimationPlayer", true, false)
-		ayush_anim = aps2[0] if aps2.size() > 0 else null
-		for mi in ayush_root.find_children("*", "MeshInstance3D", true, false):
-			mi.layers = 2
-			mi.extra_cull_margin = 16384.0
-			mi.custom_aabb = AABB(Vector3(-300, -300, -300), Vector3(600, 600, 600))
-	_apply_hand_visibility()
+	for nm in rest:
+		var nd := arms_root.find_child(nm, true, false) as Node3D
+		if nd:
+			nd.position = rest[nm]
+	for mi in arms_root.find_children("*", "MeshInstance3D", true, false):
+		# 肩甲/上臂装甲在第一人称会变成两块巨板挡屏,只留前臂+手从下边缘伸入
+		if "pauldron" in mi.name or "upper_arm" in mi.name:
+			mi.visible = false
+		mi.layers = 2
+		mi.extra_cull_margin = 16384.0
+		mi.custom_aabb = AABB(Vector3(-3, -3, -3), Vector3(6, 6, 6))
 
-func _apply_hand_visibility() -> void:
+func _apply_finger_pose(gun_id: String) -> void:
+	# 每枪 game_fingers.txt:手指四元数(x y z w),右手食指 ready 态
+	var path := "res://assets/models/a2b/%s_fingers.txt" % gun_id
+	if not FileAccess.file_exists(path):
+		return
+	for line in FileAccess.get_file_as_string(path).split("\n"):
+		var parts := line.strip_edges().split(" ", false)
+		if parts.size() == 6 and parts[0] == "finger":
+			var node := arms_root.find_child(parts[1], true, false) as Node3D
+			if node:
+				node.transform.basis = Basis(Quaternion(float(parts[2]), float(parts[3]), float(parts[4]), float(parts[5])))
+
+func _load_gun_clips(gun_id: String) -> void:
+	gun_clips.clear()
+	for c in ["equip", "idle", "fire", "reload", "inspect", "unequip"]:
+		var path := "res://assets/models/a2b/clips/%s_%s.json" % [gun_id, c]
+		if FileAccess.file_exists(path):
+			var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+			if d is Dictionary:
+				gun_clips[c] = d
+
+func _play_clip(name: String) -> void:
+	if gun_clips.has(name):
+		clip_name = name
+		clip_t = 0.0
+
+func _sample_track(track: Dictionary, key: String, t: float) -> Array:
+	var keys: Array = track.get(key, [])
+	if keys.is_empty():
+		return []
+	if t <= float(keys[0][0]):
+		return keys[0][1]
+	for i in range(keys.size() - 1):
+		var t0 := float(keys[i][0])
+		var t1 := float(keys[i + 1][0])
+		if t <= t1:
+			var f := 0.0 if t1 <= t0 else (t - t0) / (t1 - t0)
+			var a: Array = keys[i][1]
+			var b: Array = keys[i + 1][1]
+			if key == "quat":
+				var qa := Quaternion(float(a[0]), float(a[1]), float(a[2]), float(a[3]))
+				var qb := Quaternion(float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+				var q := qa.slerp(qb, f)
+				return [q.x, q.y, q.z, q.w]
+			return [lerpf(float(a[0]), float(b[0]), f), lerpf(float(a[1]), float(b[1]), f), lerpf(float(a[2]), float(b[2]), f)]
+	return keys[keys.size() - 1][1]
+
+func _update_gun_clip(delta: float) -> void:
+	if clip_name == "" or not gun_clips.has(clip_name):
+		return
+	var clip: Dictionary = gun_clips[clip_name]
+	clip_t += delta
+	var length := float(clip.get("length", 0.0))
+	var t := clip_t
+	if clip.get("loop", false) and length > 0.0:
+		t = fmod(clip_t, length)
+	elif clip_t >= length:
+		t = length
+	var tracks: Dictionary = clip.get("tracks", {})
+	for part_name in tracks:
+		var node: Node3D = gun_parts.get(part_name)
+		if node == null:
+			continue
+		var track: Dictionary = tracks[part_name]
+		var pos := _sample_track(track, "pos", t)
+		if pos.size() == 3:
+			node.position = gun_rest[part_name] + Vector3(float(pos[0]), float(pos[1]), float(pos[2]))
+		var quat := _sample_track(track, "quat", t)
+		if quat.size() == 4:
+			node.transform.basis = Basis(Quaternion(float(quat[0]), float(quat[1]), float(quat[2]), float(quat[3])))
+	if not clip.get("loop", false) and clip_t >= length and reloading <= 0.0:
+		_play_clip("idle")
+
+func _bone_basis(dir: Vector3, ref: Vector3) -> Basis:
+	# 骨骼静止朝 -Y(手臂下垂);求把 -Y 转到 dir 的基,ref 决定扭转方向(肘部朝向)
+	var y := -dir.normalized()
+	var x := ref.cross(y)
+	if x.length() < 0.01:
+		x = Vector3.RIGHT.cross(y)
+	x = x.normalized()
+	var z := x.cross(y).normalized()
+	return Basis(x, y, z)
+
+func _pose_arm(side: String, wrist: Vector3, hand_basis: Basis) -> void:
+	# 两骨解析定位:肩固定在画面下方外侧(前臂从下边缘伸入),肘朝下外后,不拧手腕
+	var upper: Node3D = arm_nodes.get("upper_arm_" + side)
+	var fore: Node3D = arm_nodes.get("forearm_" + side)
+	var hand: Node3D = arm_nodes.get("hand_" + side)
+	if upper == null or fore == null or hand == null:
+		return
+	var sgn := 1.0 if side == "l" else -1.0  # A2B 空间左手 +X
+	var shoulder := Vector3(sgn * 0.21, -0.24, -0.42)
+	var l1 := 0.29
+	var l2 := 0.27
+	var to := wrist - shoulder
+	var d := clampf(to.length(), 0.05, l1 + l2 - 0.005)
+	var dir := to.normalized()
+	var target := shoulder + dir * d
+	var a := (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
+	var h := sqrt(maxf(l1 * l1 - a * a, 0.0))
+	var pole := Vector3(sgn * 0.55, -1.0, -0.30).normalized()
+	var perp := (pole - dir * dir.dot(pole)).normalized()
+	var elbow := shoulder + dir * a + perp * h
+	upper.position = shoulder
+	var upper_basis := _bone_basis(elbow - shoulder, pole)
+	upper.transform.basis = upper_basis
+	var fore_basis := _bone_basis(target - elbow, pole)
+	fore.transform.basis = upper_basis.inverse() * fore_basis
+	hand.transform.basis = fore_basis.inverse() * hand_basis
+
+func _grip_basis(finger: Vector3, palm: Vector3) -> Basis:
+	# 手网格手指朝 -Y:hand Y 轴 = -手指方向,Z 轴 = 掌心法线,保证行列式为正(负行列式会镜像翻面被剔除)
+	var y := -finger.normalized()
+	var x := y.cross(palm.normalized()).normalized()
+	var z := x.cross(y).normalized()
+	return Basis(x, y, z)
+
+func _update_arms_pose() -> void:
+	if arms_root == null:
+		return
 	var is_knife: bool = GUNS[gun_idx].get("knife", false)
-	if gdquest_root:
-		gdquest_root.visible = hand_model == 0 or is_knife or (hand_model == 1 and gun_idx != 2)
-	if ayush_root:
-		ayush_root.visible = hand_model == 1 and gun_idx == 2 and not is_knife
-	if gun_model:
-		gun_model.visible = is_knife or not (hand_model == 1 and gun_idx == 2)
-	hand_anim_state = ""
-
-func _play_hand_anim(state: String) -> void:
-	if state == hand_anim_state:
+	arms_root.visible = gun_root.visible
+	if is_knife:
+		# 右手握刀柄区,左手垂在左下(arms 本地 A2B 空间:+Z 前 +X 左)
+		_pose_arm("r", Vector3(-0.10, -0.16, 0.30), Basis(Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, 0)))
+		_pose_arm("l", Vector3(0.24, -0.34, 0.10), Basis(Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0)))
 		return
-	hand_anim_state = state
-	if gdquest_anim and hand_model != 2 and not (hand_model == 1 and gun_idx == 2):
-		var map := {"idle": "Idle", "walk": "Walk", "run": "Walk", "fire": "Fire", "reload": "ReloadMag"}
-		var an: String = map.get(state, "Idle")
-		if gdquest_anim.has_animation(an):
-			gdquest_anim.speed_scale = 1.6 if state == "run" else (0.55 if state == "reload" else 1.0)
-			gdquest_anim.play(an, 0.12)
-	elif hand_model == 1 and gun_idx == 2 and ayush_anim:
-		var map2 := {"idle": "Rig|AK_Idle", "walk": "Rig|AK_Walk", "run": "Rig|AK_Run",
-			"fire": "Rig|AK_Shot", "reload": "Rig|AK_Reload"}
-		var an2: String = map2.get(state, "Rig|AK_Idle")
-		if ayush_anim.has_animation(an2):
-			ayush_anim.speed_scale = 0.6 if state == "reload" else 1.0
-			ayush_anim.play(an2, 0.12)
-
-var gdquest_skel: Skeleton3D
-var left_arm_bone := -1
-func _apply_left_arm_swing() -> void:
-	if gdquest_root == null or hand_model == 2 or (hand_model == 1 and gun_idx == 2):
-		return  # GDQuest 手可见时才摆左臂(Ayush 整套 AK 时不叠加)
-	if gdquest_skel == null:
-		var sks := gdquest_root.find_children("*", "Skeleton3D", true, false)
-		if sks.is_empty():
-			return
-		gdquest_skel = sks[0]
-		left_arm_bone = gdquest_skel.find_bone("DEF-upper_arm.L")
-	if left_arm_bone < 0:
+	if grip_socket == null or support_socket == null:
 		return
-	if gdquest_anim:
-		gdquest_anim.advance(get_physics_process_delta_time())
-	# 按枪/刀数据驱动左臂;持刀时左手前伸开掌(参考暗区),不按扶护木拧
-	var cfg: Dictionary = GUNS[gun_idx]
-	var hip_sw: Vector3 = cfg.get("lh_swing", Vector3(0, 0, -38))
-	var ads_sw: Vector3 = cfg.get("lh_ads_swing", hip_sw)
-	var ae := ads_t * ads_t * (3.0 - 2.0 * ads_t)
-	var deg: Vector3 = hip_sw.lerp(ads_sw, ae)
-	if cfg.get("knife", false):
-		deg = Vector3(-10, 28, -8)  # 持刀:左臂略前伸、外展
-	else:
-		deg = deg.lerp(Vector3(8, 6, -14), sprint_t)
-	var q := Quaternion(Vector3.RIGHT, deg_to_rad(deg.x)) * Quaternion(Vector3.UP, deg_to_rad(deg.y)) * Quaternion(Vector3.BACK, deg_to_rad(deg.z))
-	gdquest_skel.set_bone_pose_rotation(left_arm_bone, gdquest_skel.get_bone_pose_rotation(left_arm_bone) * q)
+	# socket 世界位置 -> arms 本地;腕部在握点后下方一点,掌心贴握把/护木
+	var grip_w := arms_root.to_local(grip_socket.global_position) + Vector3(-0.07, 0.0, -0.03)
+	var sup_w := arms_root.to_local(support_socket.global_position) + Vector3(0.085, -0.055, -0.01)
+	# 右手:手指朝前下扣握把;左手:掌心朝上托护木,手指朝右前
+	_pose_arm("r", grip_w, _grip_basis(Vector3(0, -0.75, 0.45), Vector3(1, 0, 0)))
+	_pose_arm("l", sup_w, _grip_basis(Vector3(-0.85, -0.2, 0.3), Vector3(0, 1, 0.2)))
 
 func _smooth01(x: float) -> float:
 	x = clampf(x, 0.0, 1.0)
@@ -894,41 +927,51 @@ func _equip_gun(idx: int) -> void:
 	gun_idx = wrapi(idx, 0, GUNS.size())
 	if gun_model:
 		gun_model.queue_free()
+		gun_model = null
 	knife_root = null
 	swing_t = 0.0
+	gun_parts.clear()
+	gun_rest.clear()
+	grip_socket = null
+	support_socket = null
 	var cfg: Dictionary = GUNS[gun_idx]
 	if cfg.get("knife", false):
 		gun_model = _build_m9_knife()  # CC0 刺刀模型 + 程序细节(血槽/锯齿/环)
+		gun_root.add_child(gun_model)
+		clip_name = ""
 	else:
 		var scene := load(cfg.path) as PackedScene
 		gun_model = scene.instantiate() as Node3D
-		gun_model.scale = Vector3.ONE * float(cfg.scale)
-		gun_model.rotation_degrees = Vector3(0, float(cfg.rot_y), 0)
-		gun_model.position = cfg.off
-	gun_root.add_child(gun_model)
-	if scope_model:
-		scope_model.queue_free()
-		scope_model = null
-	if gun_idx == 0:
-		# CC0 瞄准镜(Quaternius scope-2,经 shooter-asset-library)装 SCAR 导轨,开镜用镜内画面
-		var sscene := load("res://assets/models/cc0/scope.glb") as PackedScene
-		if sscene:
-			scope_model = sscene.instantiate() as Node3D
-			scope_model.scale = Vector3.ONE * 0.092
-			scope_model.rotation_degrees = Vector3(0, 90, 0)
-			scope_model.position = Vector3(0, 0.125, -0.36)
-			gun_root.add_child(scope_model)
-			for mi in scope_model.find_children("*", "MeshInstance3D", true, false):
-				mi.layers = 2
+		a2b_root.add_child(gun_model)
+		# 瞄具附件装到 optic_mount 位置(A2B 空间)
+		if str(cfg.get("attach", "")) != "":
+			var ascene := load(cfg.attach) as PackedScene
+			if ascene:
+				var att := ascene.instantiate() as Node3D
+				att.position = cfg.attach_pos
+				gun_model.add_child(att)
+		for node in gun_model.find_children("*", "Node3D", true, false):
+			gun_parts[node.name] = node
+			gun_rest[node.name] = node.position
+		# 弹壳/弹头零件静止时不该露在枪外,隐藏(开火动画不含它们)
+		for nm in ["case_1", "bullet_1"]:
+			if gun_parts.has(nm):
+				(gun_parts[nm] as Node3D).visible = false
+		grip_socket = gun_model.find_child("socket_grip", true, false)
+		support_socket = gun_model.find_child("socket_support", true, false)
+		_load_gun_clips(str(cfg.id))
+		_apply_finger_pose(str(cfg.id))
+		_play_clip("equip")
 	for mi in gun_model.find_children("*", "MeshInstance3D", true, false):
 		mi.layers = 2
-	gun_model.visible = cfg.get("knife", false) or not (hand_model == 1 and gun_idx == 2)
-	_apply_hand_visibility()
-	muzzle.position = Vector3(0, float(cfg.sight_y) - 0.02, -0.72)
-	if lh_target:
-		lh_target.position = Vector3(-0.02, -0.045, float(cfg.lh_z) - 0.14)
+		mi.extra_cull_margin = 16384.0
+		mi.custom_aabb = AABB(Vector3(-3, -3, -3), Vector3(6, 6, 6))
+	# 枪口(A2B +Z -> gun_root -Z)
+	var mz: Vector3 = cfg.get("muzzle", Vector3(0, 0, 0.4))
+	muzzle.position = Vector3(-mz.x, mz.y, -mz.z)
 	ammo = int(cfg.mag)
 	reloading = 0.0
+	reload_total = float(cfg.get("reload", 2.2))
 	switch_t = 0.42 if cfg.get("knife", false) else 0.36
 	if time_alive > 0.2:
 		_play_sfx("knife" if cfg.get("knife", false) else "mag_out", -12.0, 1.15)
@@ -1263,58 +1306,6 @@ func _draw_scope_detail(c: Vector2, r: float, a: float, vp: Vector2) -> void:
 		if i <= 4:
 			hud.draw_string(font, c + Vector2(10, 28.0 * i + 5), str(i), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, rc)
 
-func _draw_iron_sight(c: Vector2, vp: Vector2, a: float) -> void:
-	# 机瞄精致化:金属照门双翼+准星柱清晰居中,叠在枪模瞄具上强化轮廓(枪模不动)
-	var u := vp.y / 720.0
-	var dark := Color(0.04, 0.045, 0.05, 0.92 * a)
-	var metal := Color(0.34, 0.37, 0.40, 0.9 * a)
-	var hi := Color(0.72, 0.76, 0.80, 0.85 * a)
-	# 照门:左右双翼向中心收,内侧倒角高光
-	for dir in [-1.0, 1.0]:
-		hud.draw_colored_polygon(PackedVector2Array([
-			c + Vector2(dir * 40 * u, 104 * u), c + Vector2(dir * 30 * u, 18 * u),
-			c + Vector2(dir * 34 * u, 58 * u), c + Vector2(dir * 76 * u, 104 * u)]), dark)
-		hud.draw_line(c + Vector2(dir * 34 * u, 58 * u), c + Vector2(dir * 30 * u, 18 * u), hi, 2.5 * u)
-		hud.draw_line(c + Vector2(dir * 40 * u, 104 * u), c + Vector2(dir * 76 * u, 104 * u), metal, 3.0 * u)
-	# 准星柱:细柱+尖顶+护圈弧,正对中心
-	hud.draw_rect(Rect2(c + Vector2(-2.2 * u, -34 * u), Vector2(4.4 * u, 52 * u)), dark)
-	hud.draw_line(c + Vector2(-2.2 * u, -34 * u), c + Vector2(-2.2 * u, 18 * u), hi, 1.6 * u)
-	hud.draw_colored_polygon(PackedVector2Array([
-		c + Vector2(-4 * u, -30 * u), c + Vector2(0, -42 * u), c + Vector2(4 * u, -30 * u)]), dark)
-	hud.draw_arc(c + Vector2(0, 6 * u), 30 * u, PI * 1.08, PI * 1.92, 28, dark, 5.0 * u)
-	hud.draw_arc(c + Vector2(0, 6 * u), 30 * u, PI * 1.15, PI * 1.55, 16, hi, 1.8 * u)
-
-
-func _draw_reddot(c: Vector2, vp: Vector2, a: float) -> void:
-	# 开放式红点(借鉴 godot-reflex-sight 视差思路自研):细圆角框+透明镜片微反光+小亮红点+镜座贴导轨
-	var u := vp.y / 720.0
-	var w := 156.0 * u
-	var h := 138.0 * u
-	var top := c.y - h * 0.5
-	# 镜片:极淡青色透明+斜向反光带
-	hud.draw_rect(Rect2(c - Vector2(w, h) * 0.42, Vector2(w, h) * 0.84), Color(0.55, 0.85, 0.9, 0.05 * a))
-	hud.draw_colored_polygon(PackedVector2Array([c + Vector2(-w*0.30, -h*0.40), c + Vector2(-w*0.05, -h*0.40), c + Vector2(-w*0.32, h*0.40), c + Vector2(-w*0.42, h*0.40)]), Color(0.9, 0.97, 1.0, 0.07 * a))
-	# 细框:上下横梁+两侧立柱,圆角用弧补
-	var fc := Color(0.04, 0.045, 0.05, 0.96 * a)
-	hud.draw_line(c + Vector2(-w*0.5, -h*0.5), c + Vector2(w*0.5, -h*0.5), fc, 9.0 * u)
-	hud.draw_line(c + Vector2(-w*0.5, h*0.5), c + Vector2(w*0.5, h*0.5), fc, 11.0 * u)
-	hud.draw_line(c + Vector2(-w*0.5, -h*0.5), c + Vector2(-w*0.5, h*0.5), fc, 8.0 * u)
-	hud.draw_line(c + Vector2(w*0.5, -h*0.5), c + Vector2(w*0.5, h*0.5), fc, 8.0 * u)
-	for sx in [-1.0, 1.0]:
-		for sy in [-1.0, 1.0]:
-			hud.draw_circle(c + Vector2(sx * w * 0.5, sy * h * 0.5), 5.0 * u, fc)
-	# 框内缘高光
-	hud.draw_rect(Rect2(c - Vector2(w, h) * 0.44, Vector2(w, h) * 0.88), Color(0.6, 0.65, 0.68, 0.35 * a), false, 1.5 * u)
-	# 镜座+旋钮
-	hud.draw_colored_polygon(PackedVector2Array([c + Vector2(-30, h*0.5) * u, c + Vector2(30, h*0.5) * u, c + Vector2(18, h*0.5 + 52) * u, c + Vector2(-18, h*0.5 + 52) * u]), fc)
-	hud.draw_circle(c + Vector2(w * 0.5 + 10 * u, h * 0.28), 11.0 * u, fc)
-	hud.draw_circle(c + Vector2(w * 0.5 + 10 * u, h * 0.28), 5.0 * u, Color(0.35, 0.37, 0.4, 0.9 * a))
-	# 红点:小而亮+光晕
-	hud.draw_circle(c, 8.0 * u, Color(1, 0.08, 0.05, 0.18 * a))
-	hud.draw_circle(c, 3.2 * u, Color(1, 0.15, 0.1, 1.0 * a))
-	hud.draw_circle(c, 1.4 * u, Color(1, 0.75, 0.7, 1.0 * a))
-
-
 func _draw_hud() -> void:
 	var vp := hud.size
 	var c := vp * 0.5
@@ -1322,12 +1313,9 @@ func _draw_hud() -> void:
 	var optic: bool = GUNS[gun_idx].get("optic", false)
 	if optic and ads_t > 0.55:
 		_draw_scope_detail(c, vp.y * 0.47, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0), vp)
-	elif ads_t > 0.55 and GUNS[gun_idx].get("reddot", false):
-		_draw_reddot(c, vp, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0))
-	elif ads_t > 0.55 and not GUNS[gun_idx].get("knife", false) and not GUNS[gun_idx].get("reddot", false):
-		_draw_iron_sight(c, vp, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0))
+	# 红点/机瞄用 A2B 模型瞄具本身,不再叠 2D 绘制
 	# 准星(光学瞄具完全开镜时隐藏,用分划)
-	if not (optic and ads_t > 0.9) and not (GUNS[gun_idx].get("reddot", false) and ads_t > 0.55):
+	if not (optic and ads_t > 0.9) and ads_t < 0.55:
 		var spread := (5.0 + _current_spread() * 620.0) * crosshair_size
 		var col: Color = CROSSHAIR_COLORS[crosshair_color_idx]
 		col.a = 0.95
@@ -1666,18 +1654,6 @@ func _build_menu() -> void:
 			master_volume = v / 100.0
 			_apply_volume()
 			_save_config()))
-	var hand_btn := Button.new()
-	hand_btn.text = "手模: %s (点切换)" % HAND_NAMES[hand_model]
-	hand_btn.custom_minimum_size = Vector2(0, 54)
-	_style_btn(hand_btn, false)
-	hand_btn.pressed.connect(func() -> void:
-		hand_model = wrapi(hand_model + 1, 0, 3)
-		if hand_model == 1:
-			_equip_gun(2)
-		_apply_hand_visibility()
-		hand_btn.text = "手模: %s (点切换)" % HAND_NAMES[hand_model]
-		_save_config())
-	base.add_child(hand_btn)
 	base.add_child(_choice_row("鼠标模式(捕获需点画面生效)", ["指针捕获", "隐藏+边缘回中"], mouse_mode_opt,
 		func(i: int) -> void: mouse_mode_opt = i))
 
@@ -1765,8 +1741,8 @@ func _build_menu() -> void:
 
 	# ---- 关于 ----
 	var about: VBoxContainer = menu_pages["关于"].get_child(0)
-	about.add_child(_mk_label("移动模拟器 v%s" % VERSION, 24))
-	var credits := _mk_label("手模1: GDQuest godot-4-FPS-arms,素材 CC-BY-NC-SA 4.0\n手模2: \"FPS AK-74m animations\" by Cransh, CC-BY-4.0\n按键图标: 用户提供的 570 图标包(个人/商业可用,无需署名)\n刺刀/瞄准镜: Quaternius CC0 模型,经 Touhid-HZ/shooter-asset-library(CC0,无需署名)", 17, Color(0.65, 0.68, 0.65))
+	about.add_child(_mk_label("黑域·先行2 v%s(独立版,不覆盖旧版先行)" % VERSION, 24))
+	var credits := _mk_label("枪械/手模/动画: Project A2B 免费 Core Pack(可商用,不可转售资产本身)\n按键图标: 用户提供的 570 图标包(个人/商业可用,无需署名)\n刺刀: Quaternius CC0 模型,经 Touhid-HZ/shooter-asset-library(CC0,无需署名)\nAK 枪声/换弹/脚步: 用户提供的录音", 17, Color(0.65, 0.68, 0.65))
 	about.add_child(credits)
 
 	menu_panel.visible = false
@@ -2090,6 +2066,7 @@ func _start_reload() -> void:
 		return
 	if reloading <= 0.0 and ammo < int(GUNS[gun_idx].mag):
 		reloading = reload_total
+		_play_clip("reload")
 		_play_reload_sounds()
 
 func _physics_process(delta: float) -> void:
@@ -2110,6 +2087,8 @@ func _physics_process(delta: float) -> void:
 		_equip_gun(gun_idx + 1)
 	if _action_just("knife"):
 		_equip_gun(3 if gun_idx != 3 else 0)
+	if _action_just("inspect") and reloading <= 0.0 and not GUNS[gun_idx].get("knife", false):
+		_play_clip("inspect")
 
 	var input_vec := Vector2.ZERO
 	if _action_down("forward"):
@@ -2255,26 +2234,13 @@ func _physics_process(delta: float) -> void:
 	var optic_now: bool = GUNS[gun_idx].get("optic", false)
 	camera.fov = fov_base if optic_now else lerpf(fov_base, float(GUNS[gun_idx].ads_fov), ads_t)
 	# 腰射略大、开镜收到 ads_scale;避免缩到 0.6 导致手模成坨
-	var hip_sc := 0.92
+	var hip_sc := 0.92 if GUNS[gun_idx].get("knife", false) else 1.1
 	var ads_sc := float(GUNS[gun_idx].get("ads_scale", 0.88))
 	gun_root.scale = Vector3.ONE * lerpf(hip_sc, ads_sc, ads_t)
 	# 光学瞄具开镜仍藏枪+手(只留镜片);机瞄保留枪身与手
 	gun_root.visible = not (optic_now and ads_t > 0.55)
-	var show_hands := true if not optic_now else ads_t < 0.55
-	var is_knife_now: bool = GUNS[gun_idx].get("knife", false)
-	if gdquest_root:
-		gdquest_root.visible = (hand_model == 0 or is_knife_now or (hand_model == 1 and gun_idx != 2)) and show_hands
-		# 持刀时手臂略右移、略抬,让右手对齐刀柄区、左手更靠画面左侧
-		if is_knife_now:
-			gdquest_root.position = Vector3(0.02, -0.02, -0.04)
-			gdquest_root.rotation_degrees = Vector3(6, -8, 0)
-			gdquest_root.scale = Vector3.ONE * 0.38
-		else:
-			gdquest_root.position = Vector3(0.04, -0.028, -0.06)
-			gdquest_root.rotation_degrees = Vector3(4, 0, 0)
-			gdquest_root.scale = Vector3.ONE * 0.31
-	if ayush_root:
-		ayush_root.visible = hand_model == 1 and gun_idx == 2 and not is_knife_now  # 整套含枪,开镜藏它=枪消失
+	if arms_root:
+		arms_root.visible = gun_root.visible
 	_update_scope(optic_now)
 
 	# ---- 枪身惯性滞后 sway ----
@@ -2293,13 +2259,13 @@ func _physics_process(delta: float) -> void:
 	var cfg: Dictionary = GUNS[gun_idx]
 	# 腰射:枪托分界往后全部裁出画面外,只露主枪身向前+手,前臂从下边缘伸入
 	# 持刀单独 hip:整组靠下、略右,给刀身留出左前空间(对标暗区)
-	var hip_pos := Vector3(0.10, -0.22, -0.42) if cfg.get("knife", false) else Vector3(0.17, -0.19, -0.50)
+	var hip_pos := Vector3(0.10, -0.22, -0.42) if cfg.get("knife", false) else Vector3(0.18, -0.14, -0.70)
 	var ads_pos: Vector3 = cfg.ads
 	var gpos := hip_pos.lerp(ads_pos, ads_t)
 	# 疾跑:标准 FPS 持枪——适度下沉、略收,枪口朝左前下方;不横置右半屏、也不整枪出屏
 	sprint_t = move_toward(sprint_t, 1.0 if sprinting else 0.0, delta * 5.5)
 	var st := sprint_t * sprint_t * (3.0 - 2.0 * sprint_t)
-	var sprint_pos := Vector3(0.14, -0.38, -0.40) if cfg.get("knife", false) else Vector3(0.20, -0.42, -0.48)
+	var sprint_pos := Vector3(0.14, -0.38, -0.40) if cfg.get("knife", false) else Vector3(0.20, -0.33, -0.48)
 	gpos = gpos.lerp(sprint_pos, st)
 	gpos += Vector3(sway_pos.x + bob_x * 1.1, sway_pos.y + bob_y * 1.15 + breathe * 1.6 + recoil * 0.008, recoil * 0.032)
 	gpos.y += sin(bob_phase * 2.0) * 0.028 * st * bob_amt
@@ -2329,48 +2295,9 @@ func _physics_process(delta: float) -> void:
 		gun_root.rotation += Vector3(-0.25 * arc, -0.95 * arc, 0.35 * arc)
 	if reloading > 0.0:
 		reloading -= delta
-		var rt := clampf(1.0 - reloading / reload_total, 0.0, 1.0)
-		var dip_curve := sin(rt * PI)
-		var dip_k := 1.0 if hand_model == 2 else 0.25  # 有现成换弹动画时枪身少动,别和动画打架
-		gun_root.position.y -= dip_curve * 0.10 * dip_k
-		gun_root.rotation.x -= dip_curve * 0.38 * dip_k
-		gun_root.rotation.z += dip_curve * 0.5 * dip_k
-		# 左手完整换弹路径:护木->弹匣井拔旧匣->下取新匣->插入->拉栓->回护木
-		var lh_home := Vector3(-0.02, -0.045, float(cfg.lh_z) - 0.14)
-		var mag_well := Vector3(-0.03, -0.16, -0.10)
-		var pouch := Vector3(-0.16, -0.42, 0.02)
-		var bolt := Vector3(-0.06, -0.02, 0.10)
-		var lh_pos := lh_home
-		if rt < 0.18:
-			lh_pos = lh_home.lerp(mag_well, _smooth01(rt / 0.18))
-		elif rt < 0.38:
-			lh_pos = mag_well.lerp(pouch, _smooth01((rt - 0.18) / 0.20))
-		elif rt < 0.58:
-			lh_pos = pouch.lerp(mag_well + Vector3(0, -0.10, 0), _smooth01((rt - 0.38) / 0.20))
-		elif rt < 0.72:
-			lh_pos = (mag_well + Vector3(0, -0.10, 0)).lerp(mag_well, _smooth01((rt - 0.58) / 0.14))
-		elif rt < 0.86:
-			var bt := (rt - 0.72) / 0.14
-			lh_pos = mag_well.lerp(bolt, _smooth01(bt))
-			if bt > 0.7:
-				lh_pos.z += (bt - 0.7) * 0.25  # 拉栓后拉
-		else:
-			lh_pos = bolt.lerp(lh_home, _smooth01((rt - 0.86) / 0.14))
-		if lh_target:
-			lh_target.position = lh_pos
-		if reload_mag:
-			reload_mag.visible = hand_model == 2 and rt > 0.16 and rt < 0.72
-			reload_mag.position = lh_pos + Vector3(0.01, -0.05, 0)
-			reload_mag.rotation_degrees = Vector3(18, 0, 8)
 		if reloading <= 0.0:
 			ammo = int(cfg.mag)
 			_update_ammo_label()
-			if lh_target:
-				lh_target.position = lh_home
-			if reload_mag:
-				reload_mag.visible = false
-	elif reload_mag:
-		reload_mag.visible = false
 
 	# ---- 开火 ----
 	fire_cd -= delta
@@ -2405,106 +2332,11 @@ func _physics_process(delta: float) -> void:
 			(t.pivot as Node3D).rotation.x = lerpf((t.pivot as Node3D).rotation.x, -1.35, delta * 10.0)
 		else:
 			(t.pivot as Node3D).rotation.x = lerpf((t.pivot as Node3D).rotation.x, 0.0, delta * 5.0)
-	if reloading > 0.0:
-		_play_hand_anim("reload")
-	elif sprinting:
-		_play_hand_anim("run")
-	elif moving:
-		_play_hand_anim("walk")
-	else:
-		_play_hand_anim("idle")
-	# 手部由现成动画驱动;仅左上臂加固定前摆偏移,让左手扶到护木(不拧手腕/手指)
-	_apply_left_arm_swing()
+	# A2B 枪动画 + 双臂定位(左手跟 support socket,换弹时随动画走)
+	_update_gun_clip(delta)
+	_update_arms_pose()
 	hud.queue_redraw()
 	_poll_prev()
-
-# ---- 手臂两骨 IK + 手指卷曲(手跟枪一起摇晃/开镜) ----
-func _update_arms(delta: float) -> void:
-	if skeleton == null:
-		return
-	_solve_arm("L")
-	_solve_arm("R")
-	_apply_fingers("L", delta)
-	_apply_fingers("R", delta)
-
-func _solve_arm(side: String) -> void:
-	var target: Node3D = lh_target if side == "L" else rh_target
-	if target == null or not target.global_position.is_finite():
-		return
-	var sk_inv := skeleton.global_transform.affine_inverse()
-	var wrist: Vector3 = sk_inv * target.global_position
-	var tb := target.global_transform.basis.orthonormalized()
-	var finger_dir: Vector3 = (-tb.z).normalized()
-	var palm_dir: Vector3 = tb.y.normalized()
-	var hy := finger_dir
-	var hx_raw := palm_dir if side == "R" else -palm_dir
-	var hz := hx_raw.cross(hy).normalized()
-	if hz.length() < 0.1:
-		hz = Vector3.BACK
-	var hx := hy.cross(hz).normalized()
-	hz = hx.cross(hy).normalized()
-	var hand_basis: Basis = (sk_inv.basis * Basis(hx, hy, hz)).orthonormalized()
-	var ae := ads_t * ads_t * (3.0 - 2.0 * ads_t)
-	var shoulder_view := Vector3(-0.27, -0.37, -0.02) if side == "L" else Vector3(0.30, -0.37, -0.02)
-	shoulder_view = shoulder_view.lerp(Vector3(-0.20, -0.35, 0.0) if side == "L" else Vector3(0.23, -0.35, 0.0), ae)
-	var shoulder: Vector3 = sk_inv * (camera.global_transform * shoulder_view)
-	var l1 := 0.347 * 1.28
-	var l2 := 0.246 * 1.28
-	var to_wrist := wrist - shoulder
-	var dist := clampf(to_wrist.length(), 0.08, (l1 + l2) * 0.995)
-	var dir := to_wrist.normalized()
-	wrist = shoulder + dir * dist
-	var cos_a := clampf((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist), -1.0, 1.0)
-	var proj := l1 * cos_a
-	var height := sqrt(maxf(l1 * l1 - proj * proj, 0.0))
-	var pole := Vector3(-0.55, -1.0, 0.35).normalized() if side == "L" else Vector3(0.55, -1.0, 0.35).normalized()
-	var bend_raw := pole - dir * pole.dot(dir)
-	var bend := bend_raw.normalized() if bend_raw.length() > 0.05 else Vector3.DOWN
-	var elbow := shoulder + dir * proj + bend * height
-	for spec in [["Arm_1." + side, shoulder, elbow], ["Arm_2." + side, elbow, wrist]]:
-		var bn: String = spec[0]
-		if not bone_idx.has(bn):
-			continue
-		var rest_basis: Basis = bone_rest_basis[bn]
-		var arc := Quaternion(rest_basis.y.normalized(), ((spec[2] as Vector3) - (spec[1] as Vector3)).normalized())
-		var basis := (Basis(arc) * rest_basis).orthonormalized()
-		skeleton.set_bone_global_pose_override(bone_idx[bn], Transform3D(basis, spec[1]), 1.0, true)
-	if bone_idx.has("Hand_1." + side):
-		skeleton.set_bone_global_pose_override(bone_idx["Hand_1." + side], Transform3D(hand_basis, wrist), 1.0, true)
-
-func _apply_fingers(side: String, delta: float) -> void:
-	var firing := _action_down("fire")
-	var target: Array
-	if side == "R":
-		target = [88.0 if firing else 68.0, 138.0, 148.0, 156.0, 46.0]
-	elif reloading > 0.0:
-		target = [58.0, 68.0, 74.0, 80.0, 40.0]
-	else:
-		target = [38.0, 46.0, 52.0, 58.0, 12.0]
-	var cur: Array = curl_cur[side]
-	var rates := [16.0, 12.0, 10.0, 8.0, 11.0]
-	for f in 5:
-		cur[f] = lerpf(float(cur[f]), float(target[f]), clampf(delta * rates[f], 0.0, 1.0))
-	curl_cur[side] = cur
-	var seg_ws := [[0.44, 0.35, 0.21], [0.46, 0.34, 0.20], [0.48, 0.33, 0.19], [0.50, 0.32, 0.18]]
-	var thumb_w := [0.36, 0.30, 0.20, 0.14]
-	var adduct := {2: 8.0, 3: 2.0, 4: -5.0, 5: -11.0}
-	for f in range(1, 6):
-		var total := float(cur[4]) if f == 1 else float(cur[f - 2])
-		var weights: Array = thumb_w if f == 1 else seg_ws[f - 2]
-		for seg in weights.size():
-			var bn := "Finger_%d_%d.%s" % [f, seg + 1, side]
-			if not bone_idx.has(bn):
-				continue
-			var ang := deg_to_rad(total * float(weights[seg]))
-			var axis := Vector3(0, 0, -1) if side == "R" else Vector3(0, 0, 1)
-			var q: Quaternion = bone_rest_rot[bn] * Quaternion(axis, ang)
-			if seg == 0 and f >= 2:
-				var grip_k := clampf(total / 85.0, 0.3, 1.0)
-				q = bone_rest_rot[bn] * Quaternion(Vector3.RIGHT, deg_to_rad(float(adduct[f]) * grip_k)) * Quaternion(axis, ang)
-			if seg == 0 and f == 1:
-				q = bone_rest_rot[bn] * Quaternion(Vector3.UP, deg_to_rad(-4.0 if side == "L" else 4.0)) * Quaternion(axis, ang)
-			skeleton.set_bone_pose_rotation(bone_idx[bn], q)
 
 func _spread_for(h_speed: float, on_floor: bool, ads_amount: float, bloom_amount: float) -> float:
 	# 腰射散布(弧度):站立小/走路中/跳跃大;开镜收敛近乎精准;连发 bloom 叠加
@@ -2538,6 +2370,7 @@ func _shoot() -> void:
 	recoil_cam = minf(recoil_cam + 0.026 * rk, 0.16)
 	recoil_cam_y = clampf(recoil_cam_y + randf_range(-1.0, 1.0) * 0.006 * rk, -0.05, 0.05)
 	pitch = clampf(pitch + 0.004 * rk, -1.45, 1.45)  # 少量永久上抬,主要靠 recoil_cam 回正
+	_play_clip("fire")
 	flash_light.light_energy = 1.7
 	flash_quad.visible = true
 	flash_t = 0.045
@@ -2747,36 +2580,37 @@ func _start_ambient() -> void:
 
 func _play_shot_sound() -> void:
 	# 一枪一声:专用播放器,新一发先停上一发尾巴,连发按射速逐发清晰不糊
+	# Vanguard/Mongrel 用 A2B 自带枪声(每把3种变化随机),AK-47 用 LK 的 AK 录音
 	if shot_player == null:
 		shot_player = AudioStreamPlayer.new()
 		shot_player.max_polyphony = 4
 		add_child(shot_player)
 	shot_player.stop()
 	if gun_idx == 2:
-		shot_player.stream = _recorded_stream("ak_shot")  # AK 录制单发
+		shot_player.stream = _recorded_stream("ak_shot")
 		shot_player.volume_db = -4.0 + linear_to_db(maxf(master_volume, 0.001))
 		shot_player.pitch_scale = randf_range(0.98, 1.02)
 	else:
-		shot_player.stream = _synth_stream(["scar", "aug"][gun_idx])  # SCAR/AUG 无录制音,保留合成
+		var gid: String = GUNS[gun_idx].id
+		shot_player.stream = load("res://assets/audio/a2b/shot_%s_%d.ogg" % [gid, randi() % 3 + 1])
 		shot_player.volume_db = -5.0 + linear_to_db(maxf(master_volume, 0.001))
 		shot_player.pitch_scale = randf_range(0.97, 1.03)
 	shot_player.play()
-	# 弹壳落地声延迟
 	var tw := create_tween()
 	tw.tween_interval(0.28)
 	tw.tween_callback(func() -> void: _play_sfx("casing", -16.0))
 
 func _play_reload_sounds() -> void:
-	# 换弹声与动作同步(总长 2.2s):拔匣段在手到弹匣井时、插匣段对插入、拉栓段对拉栓后拉。
-	# AK 用录制三段(原录音 2.79s 剪成三段分别触发对齐,不是整段硬拉伸);
-	# SCAR/AUG 无录制换弹音,用合成三段同样的时间点。
+	# 换弹声对齐 A2B reload 动画事件:MagOut/MagIn/BoltLock
+	# AK-47 用 LK 录制三段,其余合成三段
 	reload_gen += 1
 	var gen := reload_gen
 	var is_ak := gun_idx == 2
+	var times: Array = [[0.74, 1.52, 1.9], [0.5, 1.58, 2.22], [0.5, 1.36, 1.96]][gun_idx]
 	var stages := [
-		[0.22, "ak_reload_out", "mag_out"],
-		[1.35, "ak_reload_in", "mag_in"],
-		[1.55, "ak_reload_bolt", "bolt"],
+		[times[0], "ak_reload_out", "mag_out"],
+		[times[1], "ak_reload_in", "mag_in"],
+		[times[2], "ak_reload_bolt", "bolt"],
 	]
 	for stg in stages:
 		var delay: float = stg[0]
@@ -2786,7 +2620,7 @@ func _play_reload_sounds() -> void:
 		tw.tween_interval(delay)
 		tw.tween_callback(func() -> void:
 			if gen != reload_gen:
-				return  # 已切枪/重新换弹,旧段不播
+				return
 			if is_ak:
 				_play_recorded(rec_key, -5.0)
 			else:
@@ -2831,31 +2665,32 @@ func _run_capture() -> void:
 		flash_t = 2.0
 		flash_quad.visible = true
 		await RenderingServer.frame_post_draw
-	if shot_mode == "reload":
+	if shot_mode.begins_with("reload"):
+		var rarg := shot_mode.trim_prefix("reload")
+		if rarg != "":
+			_equip_gun(int(rarg))
+			await get_tree().create_timer(0.6).timeout
 		ammo = 5
 		_start_reload()
 		await get_tree().create_timer(1.0).timeout
-	if shot_mode.begins_with("hand"):
-		hand_model = int(shot_mode.trim_prefix("hand"))
-		if hand_model == 1:
-			_equip_gun(2)
-		_apply_hand_visibility()
-		touch_held["forward"] = true
-		await get_tree().create_timer(0.9).timeout
-		touch_held["forward"] = false
-	if shot_mode == "sprint":
+	if shot_mode.begins_with("sprint") and shot_mode != "sprintpoint":
+		var sarg := shot_mode.trim_prefix("sprint")
+		if sarg != "":
+			_equip_gun(int(sarg))
+			await get_tree().create_timer(0.6).timeout
 		touch_held["forward"] = true
 		touch_held["sprint"] = true
 		await get_tree().create_timer(1.1).timeout
+	if shot_mode.begins_with("inspect"):
+		_equip_gun(int(shot_mode.trim_prefix("inspect")))
+		await get_tree().create_timer(0.6).timeout
+		_play_clip("inspect")
+		await get_tree().create_timer(1.2).timeout
 	if shot_mode.begins_with("hip"):
-		hand_model = 0
 		_equip_gun(int(shot_mode.trim_prefix("hip")))
-		_apply_hand_visibility()
-		await get_tree().create_timer(0.5).timeout
+		await get_tree().create_timer(0.7).timeout
 	if shot_mode == "knife" or shot_mode == "knifeswing":
-		hand_model = 0
 		_equip_gun(3)
-		_apply_hand_visibility()
 		await get_tree().create_timer(0.5).timeout
 		if shot_mode == "knifeswing":
 			_swing_knife()
