@@ -1,7 +1,7 @@
 extends Node3D
-## 移动模拟器 MoveSim 0.1.18
-## 0.1.18: SCAR开镜贴图(隐藏枪手大模型,全屏红点贴图等比适配,开火视角抖动+贴图同步微抖)
-## 0.1.17: 脚步音效重上,每种7-8段不同步段随机不重复;0.1.16: 四枪 SCAR/AUG/AKM(长枪管木护木)/AKS-74U(短枪管保留)+刀;后坐力 AKM最大 74U次之 SCAR居中 AUG最小
+## 移动模拟器 MoveSim 0.1.20
+## 0.1.20: 按 LK 要求删除原 AK 长枪与 SCAR 开镜贴图;阵容 SCAR/AUG/AKS-74U+M9刀,SCAR 开镜恢复模型红点(枪身/手模可见)
+## 0.1.17: 脚步音效重上,每种7-8段不同步段随机不重复;后坐力 74U最大 SCAR居中 AUG最小
 ## 0.1.14: 逐枪瞄具按参考 SCAR开放式红点/AUG四倍大圆镜筒十字红点/AK机瞄左手扶护木
 ## 0.1.13: AK开镜按和平精英参考(机匣导轨下中延伸/照门大准星居中,Ayush整套开镜不再藏枪),袖子缩小,后坐力加强(枪口上跳+相机上抬连发累积停火回正)
 ## 0.1.12: 持刀姿态重做(对标暗区式右手握柄+刀身左前斜出)
@@ -11,7 +11,7 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.19"
+const VERSION := "0.1.20"
 
 # ---------- 数据驱动武器表 ----------
 # lh_swing / lh_ads_swing: 左上臂额外旋转(度),按枪调左手扶护木(Grok 版合并)
@@ -26,11 +26,6 @@ const GUNS := [
 		"ads": Vector3(0.0, -0.095, -0.52), "ads_fov": 38.0, "optic": true, "ads_scale": 0.88,
 		"lh_swing": Vector3(3, -4, -34), "lh_ads_swing": Vector3(8, -10, -20),
 		"rpm": 680.0, "mag": 30, "kick": 0.38},
-	{"name": "AKM", "path": "res://assets/models/ak74u/ak74u.glb", "scale": 0.0655, "rot_y": 180.0,
-		"off": Vector3(0, 0.03, 0.02), "sight_y": 0.07, "lh_z": -0.26,
-		"ads": Vector3(0.0, -0.105, -0.40), "ads_fov": 52.0, "ads_scale": 1.08,
-		"lh_swing": Vector3(6, 0, -40), "lh_ads_swing": Vector3(12, -8, -24),
-		"rpm": 600.0, "mag": 30, "kick": 0.95},
 	{"name": "AKS-74U", "path": "res://assets/models/ak74u/ak74u.glb", "scale": 0.0655, "rot_y": 180.0,
 		"off": Vector3(0, 0.03, 0.02), "sight_y": 0.07, "lh_z": -0.26,
 		"ads": Vector3(0.0, -0.105, -0.40), "ads_fov": 52.0, "ads_scale": 1.08,
@@ -78,7 +73,6 @@ var warp_ignore := false      # 边缘回中后忽略一次鼠标移动事件
 var scope_vp: SubViewport
 var scope_cam: Camera3D
 var scope_rect: TextureRect
-var ads_overlay: TextureRect  # SCAR开镜贴图(红点正中心2400x1350)
 var gdquest_root: Node3D
 var gdquest_anim: AnimationPlayer
 var ayush_root: Node3D
@@ -170,7 +164,6 @@ var touch_ads_toggle := false
 var ads_press_at := {}      # touch_index -> 按下时刻(混合开镜判短点/长按)
 # ---- 体验设置(全部保存重启不丢) ----
 var ads_mode := 2           # 开镜方式:0长按开镜 1点击开镜 2混合开镜
-var ads_overlay_on := true  # 开镜贴图:开=SCAR贴图开镜 关=模型红点开镜
 var ads_slide := true       # 开镜可滑动屏幕:按住开镜按钮滑动转视角
 var lean_slide := true      # 探头可滑动屏幕:按住探头按钮滑动转视角
 var fire_mode := 0          # 0自动 1三连点射
@@ -290,7 +283,7 @@ func _load_config() -> void:
 		sprint_dist = clampf(float(cfg.get_value("set", "sprint_dist", 110.0)), 60.0, 220.0)
 		mouse_mode_opt = clampi(int(cfg.get_value("set", "mouse_mode", 0)), 0, 1)
 		ads_mode = clampi(int(cfg.get_value("set", "ads_mode", 2)), 0, 2)
-		ads_overlay_on = bool(cfg.get_value("set", "ads_overlay", true))
+		# 旧档里已删除功能的设置键直接忽略,不影响启动
 		ads_slide = bool(cfg.get_value("set", "ads_slide", true))
 		lean_slide = bool(cfg.get_value("set", "lean_slide", true))
 		fire_mode = clampi(int(cfg.get_value("set", "fire_mode", 0)), 0, 1)
@@ -327,7 +320,6 @@ func _save_config() -> void:
 	cfg.set_value("set", "sprint_dist", sprint_dist)
 	cfg.set_value("set", "mouse_mode", mouse_mode_opt)
 	cfg.set_value("set", "ads_mode", ads_mode)
-	cfg.set_value("set", "ads_overlay", ads_overlay_on)
 	cfg.set_value("set", "ads_slide", ads_slide)
 	cfg.set_value("set", "lean_slide", lean_slide)
 	cfg.set_value("set", "fire_mode", fire_mode)
@@ -896,57 +888,12 @@ func _swing_knife() -> void:
 			collider.get_meta("target_pivot").down_t = 2.2
 		_spawn_impact(hit.position)
 
-var akm_parts: Node3D
-func _build_akm_parts() -> void:
-	# AKM 化:只加长枪管+斜口制退器+准星座,不加木方块;原模型材质加暖木色调
-	if akm_parts:
-		akm_parts.queue_free()
-	akm_parts = Node3D.new()
-	gun_root.add_child(akm_parts)
-	var steel := Color(0.08, 0.085, 0.09)
-	# 长枪管
-	var barrel := MeshInstance3D.new()
-	var bc := CylinderMesh.new()
-	bc.top_radius = 0.011
-	bc.bottom_radius = 0.013
-	bc.height = 0.42
-	bc.material = _mat(steel, 0.45, 0.7)
-	barrel.mesh = bc
-	barrel.position = Vector3(0, 0.055, -0.66)
-	barrel.rotation_degrees = Vector3(90, 0, 0)
-	akm_parts.add_child(barrel)
-	# 斜口制退器
-	var brake := MeshInstance3D.new()
-	var brc := CylinderMesh.new()
-	brc.top_radius = 0.017
-	brc.bottom_radius = 0.015
-	brc.height = 0.07
-	brc.material = _mat(steel, 0.4, 0.7)
-	brake.mesh = brc
-	brake.position = Vector3(0, 0.055, -0.89)
-	brake.rotation_degrees = Vector3(90, 0, 18)
-	akm_parts.add_child(brake)
-	# 准星座
-	_box(akm_parts, Vector3(0, 0.085, -0.80), Vector3(0.012, 0.05, 0.02), steel, false)
-	# 原枪模材质暖木色调(保留贴图,不叠方块护木/枪托)
-	if gun_model:
-		for mi in gun_model.find_children("*", "MeshInstance3D", true, false):
-			var m: Material = mi.get_active_material(0)
-			if m is StandardMaterial3D:
-				var dup: StandardMaterial3D = m.duplicate()
-				dup.albedo_color = Color(1.25, 0.88, 0.62)
-				mi.material_override = dup
-	for mi in akm_parts.find_children("*", "MeshInstance3D", true, false):
-		mi.layers = 2
 
 func _equip_gun(idx: int) -> void:
 	reload_gen += 1  # 切枪取消未播完的换弹音效段
 	gun_idx = wrapi(idx, 0, GUNS.size())
 	if gun_model:
 		gun_model.queue_free()
-	if akm_parts:
-		akm_parts.queue_free()
-		akm_parts = null
 	knife_root = null
 	swing_t = 0.0
 	var cfg: Dictionary = GUNS[gun_idx]
@@ -975,8 +922,6 @@ func _equip_gun(idx: int) -> void:
 				mi.layers = 2
 	for mi in gun_model.find_children("*", "MeshInstance3D", true, false):
 		mi.layers = 2
-	if gun_idx == 2:
-		_build_akm_parts()
 	gun_model.visible = cfg.get("knife", false) or not (hand_model == 1 and gun_idx == 2)
 	_apply_hand_visibility()
 	muzzle.position = Vector3(0, float(cfg.sight_y) - 0.02, -0.72)
@@ -1050,13 +995,6 @@ func _build_hud() -> void:
 	sm.shader = sh
 	scope_rect.material = sm
 	layer.add_child(scope_rect)
-	ads_overlay = TextureRect.new()
-	ads_overlay.texture = load("res://assets/ui/red-dot-ads-overlay.png")
-	ads_overlay.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	ads_overlay.stretch_mode = TextureRect.STRETCH_SCALE
-	ads_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ads_overlay.visible = false
-	layer.add_child(ads_overlay)
 	hud = Control.new()
 	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE  # 关键:空白区触摸穿透到视角/摇杆
@@ -1376,24 +1314,6 @@ func _draw_reddot(c: Vector2, vp: Vector2, a: float) -> void:
 	hud.draw_circle(c, 3.2 * u, Color(1, 0.15, 0.1, 1.0 * a))
 	hud.draw_circle(c, 1.4 * u, Color(1, 0.75, 0.7, 1.0 * a))
 
-# SCAR开镜贴图:按屏幕高度等比缩放居中,红点(图中心)对准屏幕中心,超宽屏不拉伸
-# 开火:视角抖动走 recoil_cam(已有),贴图同步微抖(上抬+随机横移,随recoil衰减)
-func _update_ads_overlay(reddot_now: bool) -> void:
-	if ads_overlay == null:
-		return
-	var on := ads_overlay_on and reddot_now and ads_t > 0.35
-	ads_overlay.visible = on
-	if not on:
-		return
-	var vp := get_viewport().get_visible_rect().size
-	var a := clampf((ads_t - 0.35) / 0.4, 0.0, 1.0)
-	ads_overlay.modulate.a = a
-	var zoom := lerpf(1.07, 1.0, _smooth01(a))
-	var h := vp.y * zoom
-	var w := h * (2400.0 / 1350.0)
-	var shake := Vector2(recoil_cam_y * vp.y * 1.4, -recoil_cam * vp.y * 1.4)
-	ads_overlay.size = Vector2(w, h)
-	ads_overlay.position = (vp - Vector2(w, h)) * 0.5 + shake * a
 
 func _draw_hud() -> void:
 	var vp := hud.size
@@ -1402,7 +1322,7 @@ func _draw_hud() -> void:
 	var optic: bool = GUNS[gun_idx].get("optic", false)
 	if optic and ads_t > 0.55:
 		_draw_scope_detail(c, vp.y * 0.47, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0), vp)
-	elif ads_t > 0.55 and GUNS[gun_idx].get("reddot", false) and not ads_overlay_on:
+	elif ads_t > 0.55 and GUNS[gun_idx].get("reddot", false):
 		_draw_reddot(c, vp, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0))
 	elif ads_t > 0.55 and not GUNS[gun_idx].get("knife", false) and not GUNS[gun_idx].get("reddot", false):
 		_draw_iron_sight(c, vp, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0))
@@ -1733,8 +1653,6 @@ func _build_menu() -> void:
 			ads_mode = i
 			touch_ads_toggle = false
 			touch_held["ads"] = false))
-	base.add_child(_switch_row("开镜贴图", ads_overlay_on,
-		func(v: bool) -> void: ads_overlay_on = v))
 	base.add_child(_switch_row("开镜可滑动屏幕", ads_slide,
 		func(v: bool) -> void: ads_slide = v))
 	base.add_child(_switch_row("探头可滑动屏幕", lean_slide,
@@ -2341,11 +2259,8 @@ func _physics_process(delta: float) -> void:
 	var ads_sc := float(GUNS[gun_idx].get("ads_scale", 0.88))
 	gun_root.scale = Vector3.ONE * lerpf(hip_sc, ads_sc, ads_t)
 	# 光学瞄具开镜仍藏枪+手(只留镜片);机瞄保留枪身与手
-	var reddot_now: bool = GUNS[gun_idx].get("reddot", false)
-	var overlay_on := ads_overlay_on and reddot_now and ads_t > 0.55
-	gun_root.visible = not (optic_now and ads_t > 0.55) and not overlay_on
-	var show_hands := (true if not optic_now else ads_t < 0.55) and not overlay_on
-	_update_ads_overlay(reddot_now)
+	gun_root.visible = not (optic_now and ads_t > 0.55)
+	var show_hands := true if not optic_now else ads_t < 0.55
 	var is_knife_now: bool = GUNS[gun_idx].get("knife", false)
 	if gdquest_root:
 		gdquest_root.visible = (hand_model == 0 or is_knife_now or (hand_model == 1 and gun_idx != 2)) and show_hands
@@ -2762,7 +2677,7 @@ func _play_sfx(key: String, vol_db := -6.0, pitch := 1.0) -> void:
 	p.finished.connect(p.queue_free)
 
 # 0.1.5:用户提供的录制音效(原文件实为带画面的录屏,已抽音频剪辑归一化)。
-# AKM枪声/AKM换弹三段 + 水泥地走路/跑步 + 铁板走路/跑步 + 环境;SCAR/AUG 无录制音,保留合成音。
+# AK录音枪声/换弹三段(74U 使用) + 水泥地走路/跑步 + 铁板走路/跑步 + 环境;SCAR/AUG 无录制音,保留合成音。
 const RECORDED := {
 	"ak_shot": "res://assets/audio/ak_shot.ogg",
 	"ak_reload_out": "res://assets/audio/ak_reload_out.ogg",
@@ -2837,7 +2752,7 @@ func _play_shot_sound() -> void:
 		shot_player.max_polyphony = 4
 		add_child(shot_player)
 	shot_player.stop()
-	if gun_idx == 2 or gun_idx == 3:
+	if gun_idx == 2:
 		shot_player.stream = _recorded_stream("ak_shot")  # AK 录制单发
 		shot_player.volume_db = -4.0 + linear_to_db(maxf(master_volume, 0.001))
 		shot_player.pitch_scale = randf_range(0.98, 1.02)
@@ -2857,7 +2772,7 @@ func _play_reload_sounds() -> void:
 	# SCAR/AUG 无录制换弹音,用合成三段同样的时间点。
 	reload_gen += 1
 	var gen := reload_gen
-	var is_ak := gun_idx == 2 or gun_idx == 3
+	var is_ak := gun_idx == 2
 	var stages := [
 		[0.22, "ak_reload_out", "mag_out"],
 		[1.35, "ak_reload_in", "mag_in"],
@@ -2939,7 +2854,7 @@ func _run_capture() -> void:
 		await get_tree().create_timer(0.5).timeout
 	if shot_mode == "knife" or shot_mode == "knifeswing":
 		hand_model = 0
-		_equip_gun(4)
+		_equip_gun(3)
 		_apply_hand_visibility()
 		await get_tree().create_timer(0.5).timeout
 		if shot_mode == "knifeswing":
@@ -2947,9 +2862,6 @@ func _run_capture() -> void:
 			await get_tree().create_timer(0.20).timeout
 	if shot_mode.begins_with("ads"):
 		var ads_arg := shot_mode.trim_prefix("ads")
-		if ads_arg.ends_with("off"):
-			ads_overlay_on = false
-			ads_arg = ads_arg.trim_suffix("off")
 		_equip_gun(int(ads_arg))
 		touch_ads_toggle = true
 		await get_tree().create_timer(0.8).timeout
@@ -3410,8 +3322,8 @@ func _key_test() -> void:
 	var sp_ads := _spread_for(4.2, true, 1.0, 0.0)
 	if not (sp_stand < sp_walk and sp_walk < sp_jump and sp_ads < sp_stand * 0.5):
 		fails.append("spread states stand=%.4f walk=%.4f jump=%.4f ads=%.4f" % [sp_stand, sp_walk, sp_jump, sp_ads])
-	_equip_gun(4)
-	if gun_idx != 4 or knife_root == null:
+	_equip_gun(3)
+	if gun_idx != 3 or knife_root == null:
 		fails.append("knife equip failed")
 	_swing_knife()
 	if swing_t <= 0.0:
