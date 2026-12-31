@@ -1,5 +1,5 @@
 extends Node3D
-## 移动模拟器 MoveSim2 0.1.24:改枪瞄具版(全枪可换 A2B 全部瞄具+机瞄,每枪独立保存);掉落物手动拾取+查看全部(不自动拾取);红点窗框加粗(SCAR-H 全息加圆润厚框/HK416 镜身微扩);AK/HK/SCAR 机瞄准星柱再加粗缩短、护耳加粗压低。0.1.23:GLoot v2.4.13(MIT,Peter Kish)背包 6x7 网格/拖拽/旋转/堆叠/丢弃拾取/存档;搜索与改枪未做(LK 暂缓);HK416 瞄具不变(原红点,镜内黑环变薄只留一点轮廓);AK/HK 机瞄短粗化;Mongrel 换 A2B Reaver 显示名 SCAR-H(全息红点 holo_sight,600rpm/20发,后坐力介于 HK416 与 AK 之间)
+## 移动模拟器 MoveSim2 0.1.25:原创 HK416 加入阵容 idx0(A2B Vanguard 机匣+原厂 marksman 长枪管/quad 四联弹匣/vertical 前握把改装,红点默认,800rpm/40发);原 Vanguard 显示名改 MK416(id 不变,存档/改枪选择不串);阵容 HK416/MK416/SCAR-H/AK-47/M9刀;未用 LK 上传的 118/HK416/头盔任何资产。0.1.24:改枪瞄具版(全枪可换 A2B 全部瞄具+机瞄,每枪独立保存);掉落物手动拾取+查看全部(不自动拾取);红点窗框加粗(SCAR-H 全息加圆润厚框/HK416 镜身微扩);AK/HK/SCAR 机瞄准星柱再加粗缩短、护耳加粗压低。0.1.23:GLoot v2.4.13(MIT,Peter Kish)背包 6x7 网格/拖拽/旋转/堆叠/丢弃拾取/存档;搜索与改枪未做(LK 暂缓);HK416 瞄具不变(原红点,镜内黑环变薄只留一点轮廓);AK/HK 机瞄短粗化;Mongrel 换 A2B Reaver 显示名 SCAR-H(全息红点 holo_sight,600rpm/20发,后坐力介于 HK416 与 AK 之间)
 ## 0.1.22(独立包 com.lk.movesim2,不覆盖旧版 com.lk.movesim)
 ## 0.1.21: 枪+手模换 Project A2B 免费 Core Pack(Vanguard红点/Mongrel四倍ACOG/AK-47机瞄+M9刀,机器人双臂)
 ## 动画用 A2B 自带 JSON clips(equip/idle/fire/reload/inspect/unequip),双手按 grip/support socket 定位+每枪手指姿态
@@ -15,12 +15,18 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.24"
+const VERSION := "0.1.25"
 
 # ---------- 数据驱动武器表 ----------
 # A2B 坐标:+Z 枪口 +X 枪左;eye/attach_pos/muzzle 为 A2B 空间,ads 为 gun_root 空间
 const GUNS := [
-	{"name": "HK416", "id": "vanguard", "path": "res://assets/models/a2b/vanguard.glb",
+	{"name": "HK416", "id": "hk416", "path": "res://assets/models/a2b/vanguard.glb",
+		"attach": "res://assets/models/a2b/red_dot.glb", "attach_pos": Vector3(0, 0.026, -0.11),
+		"eye": Vector3(0, 0.05, -0.283), "muzzle": Vector3(0, 0, 0.482),
+		"ads": Vector3(0.0, -0.049, -0.22), "ads_fov": 52.0, "reddot": true, "ads_scale": 0.98,
+		"hk416_parts": true,
+		"rpm": 800.0, "mag": 40, "kick": 0.46, "reload": 2.5},
+	{"name": "MK416", "id": "vanguard", "path": "res://assets/models/a2b/vanguard.glb",
 		"attach": "res://assets/models/a2b/red_dot.glb", "attach_pos": Vector3(0, 0.026, -0.11),
 		"eye": Vector3(0, 0.05, -0.283), "muzzle": Vector3(0, 0, 0.362),
 		"ads": Vector3(0.0, -0.049, -0.22), "ads_fov": 52.0, "reddot": true, "ads_scale": 0.98,
@@ -61,7 +67,7 @@ const OPTICS := [
 	["ranging_scope", "测距12x", 12.0, 0.044],
 	["target_scope", "靶用12x", 12.0, 0.041],
 ]
-var gun_optics := {"vanguard": "red_dot", "reaver": "holo_sight", "ak47": "none"}
+var gun_optics := {"hk416": "red_dot", "vanguard": "red_dot", "reaver": "holo_sight", "ak47": "none"}
 var bp_ground_open := false
 var bp_gunsmith_open := false
 var bp_near: Dictionary = {}
@@ -1105,6 +1111,31 @@ func _optic_materials(att: Node3D) -> void:
 				dm.roughness = 0.58
 				mi.material_override = dm
 
+func _gun_space_pos(node: Node3D) -> Vector3:
+	# 节点静止位置在枪体空间的坐标(沿父链累加到 gun_model 为止,静止时无旋转)
+	var pos := Vector3.ZERO
+	var n: Node = node
+	while n != null and n != gun_model:
+		if n is Node3D:
+			pos += (n as Node3D).position
+		n = n.get_parent()
+	return pos
+
+func _mount_hk_part(path: String, parent_name: String, desired: Vector3) -> void:
+	# A2B 配件挂到对应部件节点上随动画动:枪管类挂 barrel、弹匣挂 magazine(换弹跟随)、前握把挂 handguard
+	var parent := gun_model.find_child(parent_name, true, false) as Node3D
+	var scene := load(path) as PackedScene
+	if parent == null or scene == null:
+		return
+	var att := scene.instantiate() as Node3D
+	att.name = "hk416_part_" + parent_name
+	# 配件自带 socket:support 等节点会与枪身 socket 同名,改名防 find_child 串位(左手定位)
+	for nd in att.find_children("*", "Node3D", true, false):
+		if nd.name.begins_with("socket"):
+			nd.name = "hk_" + nd.name
+	att.position = desired - _gun_space_pos(parent)
+	parent.add_child(att)
+
 func _equip_gun(idx: int) -> void:
 	reload_gen += 1  # 切枪取消未播完的换弹音效段
 	gun_idx = wrapi(idx, 0, GUNS.size())
@@ -1142,16 +1173,36 @@ func _equip_gun(idx: int) -> void:
 					att.position = cfg.attach_pos
 					gun_model.add_child(att)
 				_optic_materials(att)
+		if cfg.get("hk416_parts", false):
+			# 原创 HK416:Vanguard 机匣 + A2B 原厂配件(marksman 长枪管/quad 四联匣/vertical 前握把)
+			# attachment.json hides:原 barrel/gas_block/gas_tube/front_sight_base/front_sight/magazine 隐藏
+			# 用 transparency 不用 visible=false:配件是这些节点的子节点,visible=false 会连带隐藏配件
+			for nm in ["barrel", "gas_block", "gas_tube", "front_sight_base", "front_sight", "magazine"]:
+				var part := gun_model.find_child(nm, true, false) as MeshInstance3D
+				if part:
+					part.transparency = 1.0
+					part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_mount_hk_part("res://assets/models/a2b/hk416_barrel.glb", "barrel", Vector3.ZERO)
+			_mount_hk_part("res://assets/models/a2b/hk416_mag.glb", "magazine", Vector3.ZERO)
+			# 前握把:护木底 y=-0.0425,z=0.20 在左手(support z=0.10)前方,不穿手
+			_mount_hk_part("res://assets/models/a2b/hk416_foregrip.glb", "handguard", Vector3(0, -0.0425, 0.20))
 		# 前准星柱:LK 反馈 AK/HK416 机瞄太细太长 -> 短粗圆头柱,顶端仍与红点/机瞄线对齐
 		# AK 按和平精英参考构图(照门粗壮下部中央/导轨收窄/准星短粗居中,只学构图);HK416 缩短加粗不与红点打架
 		var fs := gun_model.find_child("front_sight", true, false) as MeshInstance3D
+		if str(cfg.id) == "hk416":
+			# HK416 前准星在 marksman 枪管上(mb_front_post,z=0.44),原 front_sight 已隐藏
+			fs = gun_model.find_child("mb_front_post", true, false) as MeshInstance3D
 		if fs:
-			fs.visible = false
+			if str(cfg.id) == "hk416":
+				fs.transparency = 1.0  # visible=false 会连带隐藏下面加的准星柱子节点
+				fs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			else:
+				fs.visible = false
 			var post := MeshInstance3D.new()
 			var cap := CapsuleMesh.new()
 			var gid := str(cfg.id)
-			cap.radius = (0.0065 if gid == "vanguard" else (0.0075 if gid == "ak47" else 0.0060)) if gid in ["vanguard", "ak47", "reaver"] else 0.0029
-			cap.height = 0.002 if gid in ["vanguard", "ak47"] else (0.004 if gid == "reaver" else 0.022)
+			cap.radius = (0.0065 if gid in ["hk416", "vanguard"] else (0.0075 if gid == "ak47" else 0.0060)) if gid in ["hk416", "vanguard", "ak47", "reaver"] else 0.0029
+			cap.height = 0.002 if gid in ["hk416", "vanguard", "ak47"] else (0.004 if gid == "reaver" else 0.022)
 			cap.radial_segments = 16
 			cap.rings = 8
 			var post_mat := StandardMaterial3D.new()
@@ -1160,7 +1211,7 @@ func _equip_gun(idx: int) -> void:
 			cap.material = post_mat
 			post.mesh = cap
 			# 缩短后抬高柱心,保持柱顶与原瞄准线齐平
-			post.position = Vector3(0, -0.0025 if gid == "vanguard" else (-0.0015 if gid == "ak47" else -0.001), 0)
+			post.position = Vector3(0, -0.0025 if gid in ["hk416", "vanguard"] else (-0.0015 if gid == "ak47" else -0.001), 0)
 			post.layers = 2
 			fs.add_child(post)
 			# 准星座护耳同样太细太长:横向加粗 + shader 切掉耳尖,耳高降到准星柱顶附近
@@ -2323,7 +2374,7 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 				elif b[0] == "next_weapon":
 					_equip_gun(gun_idx + 1)
 				elif b[0] == "knife":
-					_equip_gun(3 if gun_idx != 3 else 0)
+					_equip_gun(4 if gun_idx != 4 else 0)
 				elif b[0] == "reload":
 					_start_reload()
 				else:
@@ -2427,7 +2478,7 @@ func _physics_process(delta: float) -> void:
 	if _action_just("next_weapon"):
 		_equip_gun(gun_idx + 1)
 	if _action_just("knife"):
-		_equip_gun(3 if gun_idx != 3 else 0)
+		_equip_gun(4 if gun_idx != 4 else 0)
 	if _action_just("inspect") and reloading <= 0.0 and not GUNS[gun_idx].get("knife", false):
 		_play_clip("inspect")
 
@@ -2609,7 +2660,7 @@ func _physics_process(delta: float) -> void:
 	var hip_pos: Vector3 = Vector3(0.10, -0.22, -0.42) if cfg.get("knife", false) else cfg.get("hip_pos", Vector3(0.18, -0.14, -0.70))
 	var ads_pos: Vector3 = cfg.ads
 	# 换瞄具后按 eye socket 高度差微调开镜枪位,分划保持居中
-	var base_eye := 0.024 if str(cfg.id) == "vanguard" else (0.026 if str(cfg.id) == "reaver" else 0.024)
+	var base_eye := 0.024 if str(cfg.id) in ["hk416", "vanguard"] else (0.026 if str(cfg.id) == "reaver" else 0.024)
 	ads_pos.y -= float(_optic_row(_current_optic_id())[3]) - base_eye
 	var gpos := hip_pos.lerp(ads_pos, ads_t)
 	# 疾跑:标准 FPS 持枪——适度下沉、略收,枪口朝左前下方;不横置右半屏、也不整枪出屏
@@ -2936,7 +2987,7 @@ func _play_shot_sound() -> void:
 		shot_player.max_polyphony = 4
 		add_child(shot_player)
 	shot_player.stop()
-	if gun_idx == 2:
+	if gun_idx == 3:
 		shot_player.stream = _recorded_stream("ak_shot")
 		shot_player.volume_db = -4.0 + linear_to_db(maxf(master_volume, 0.001))
 		shot_player.pitch_scale = randf_range(0.98, 1.02)
@@ -2955,8 +3006,8 @@ func _play_reload_sounds() -> void:
 	# AK-47 用 LK 录制三段,其余合成三段
 	reload_gen += 1
 	var gen := reload_gen
-	var is_ak := gun_idx == 2
-	var times: Array = [[0.74, 1.52, 1.9], [0.46, 1.28, 1.88], [0.5, 1.36, 1.96]][gun_idx]
+	var is_ak := gun_idx == 3
+	var times: Array = [[0.74, 1.52, 1.9], [0.74, 1.52, 1.9], [0.46, 1.28, 1.88], [0.5, 1.36, 1.96]][gun_idx]
 	var stages := [
 		[times[0], "ak_reload_out", "mag_out"],
 		[times[1], "ak_reload_in", "mag_in"],
@@ -3925,11 +3976,19 @@ func _run_capture() -> void:
 		await get_tree().create_timer(0.6).timeout
 		_play_clip("inspect")
 		await get_tree().create_timer(1.2).timeout
+	if shot_mode.begins_with("crouch"):
+		_equip_gun(int(shot_mode.trim_prefix("crouch")))
+		stance = 1
+		await get_tree().create_timer(0.9).timeout
+	if shot_mode.begins_with("prone"):
+		_equip_gun(int(shot_mode.trim_prefix("prone")))
+		stance = 2
+		await get_tree().create_timer(0.9).timeout
 	if shot_mode.begins_with("hip"):
 		_equip_gun(int(shot_mode.trim_prefix("hip")))
 		await get_tree().create_timer(0.7).timeout
 	if shot_mode == "knife" or shot_mode == "knifeswing":
-		_equip_gun(3)
+		_equip_gun(4)
 		await get_tree().create_timer(0.5).timeout
 		if shot_mode == "knifeswing":
 			_swing_knife()
@@ -4450,12 +4509,35 @@ func _key_test() -> void:
 	var sp_ads := _spread_for(4.2, true, 1.0, 0.0)
 	if not (sp_stand < sp_walk and sp_walk < sp_jump and sp_ads < sp_stand * 0.5):
 		fails.append("spread states stand=%.4f walk=%.4f jump=%.4f ads=%.4f" % [sp_stand, sp_walk, sp_jump, sp_ads])
-	_equip_gun(3)
-	if gun_idx != 3 or knife_root == null:
+	_equip_gun(4)
+	if gun_idx != 4 or knife_root == null:
 		fails.append("knife equip failed")
 	_swing_knife()
 	if swing_t <= 0.0:
 		fails.append("knife swing failed")
+	# 11b) 0.1.25 阵容:HK416(idx0)/MK416(idx1,原 vanguard 改名)/SCAR-H/AK-47/M9刀(idx4)
+	var roster_names := ["HK416", "MK416", "SCAR-H", "AK-47", "M9刺刀"]
+	var roster_ids := ["hk416", "vanguard", "reaver", "ak47", "knife"]
+	if GUNS.size() != 5:
+		fails.append("roster size %d" % GUNS.size())
+	for i in mini(GUNS.size(), 5):
+		if str(GUNS[i].name) != roster_names[i] or str(GUNS[i].id) != roster_ids[i]:
+			fails.append("roster[%d]=%s/%s" % [i, str(GUNS[i].name), str(GUNS[i].id)])
+	for i in 4:
+		_equip_gun(i)
+		if gun_idx != i or gun_model == null or ammo != int(GUNS[i].mag):
+			fails.append("equip gun %d failed idx=%d ammo=%d" % [i, gun_idx, ammo])
+	_equip_gun(0)
+	if ammo != 40 or gun_model.find_child("mb_barrel", true, false) == null \
+			or gun_model.find_child("qm_body", true, false) == null \
+			or gun_model.find_child("vf_post", true, false) == null:
+		fails.append("hk416 parts missing ammo=%d" % ammo)
+	var hk_barrel := gun_model.find_child("barrel", true, false) as MeshInstance3D
+	if hk_barrel == null or hk_barrel.transparency < 0.99:
+		fails.append("hk416 original barrel not hidden")
+	_equip_gun(1)
+	if gun_model.find_child("mb_barrel", true, false) != null:
+		fails.append("mk416 should not have hk416 barrel")
 	_equip_gun(0)
 	# 12) 背包(GLoot v2.4.13):占格/旋转/放不下拒绝/堆叠合并/拖拽/B键开关/丢弃拾取/存档往返
 	var bp_snapshot := JSON.stringify(bp_inv.serialize())
@@ -4550,13 +4632,16 @@ func _key_test() -> void:
 	# 改枪:换瞄具保存 + 每枪独立
 	gun_optics["ak47"] = "acog"
 	gun_optics["vanguard"] = "holo_sight"
+	gun_optics["hk416"] = "holo_sight"
 	_save_config()
 	var cfg_gs := ConfigFile.new()
 	if cfg_gs.load("user://movesim.cfg") != OK or str(cfg_gs.get_value("gunsmith", "ak47", "")) != "acog" \
-			or str(cfg_gs.get_value("gunsmith", "vanguard", "")) != "holo_sight":
+			or str(cfg_gs.get_value("gunsmith", "vanguard", "")) != "holo_sight" \
+			or str(cfg_gs.get_value("gunsmith", "hk416", "")) != "holo_sight":
 		fails.append("gunsmith optic save failed")
 	gun_optics["ak47"] = "none"
 	gun_optics["vanguard"] = "red_dot"
+	gun_optics["hk416"] = "red_dot"
 	_save_config()
 	# GLoot 序列化往返 + 存档文件含背包数据
 	var tmp_inv = BPInvScript.new()
