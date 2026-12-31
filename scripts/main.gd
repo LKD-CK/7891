@@ -15,7 +15,7 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.25"
+const VERSION := "0.1.26"
 
 # ---------- 数据驱动武器表 ----------
 # A2B 坐标:+Z 枪口 +X 枪左;eye/attach_pos/muzzle 为 A2B 空间,ads 为 gun_root 空间
@@ -114,7 +114,11 @@ var bindings := {}          # action -> {"kind":..., "code":int}
 # A2B 机器人双臂(截取自 scout_hands 整身,只留双臂);双手按枪 grip/support socket 定位
 var a2b_root: Node3D
 var arms_root: Node3D
-var arm_nodes := {}       # upper_arm_l/forearm_l/hand_l/... -> Node3D
+var arm_nodes := {}
+var hand_opt := 0            # 0=防毒面具士兵手臂(默认) 1=A2B机器人手
+var gm_root: Node3D
+var gm_skel: Skeleton3D
+var gm_bones := {}           # "UpperArm.L" -> bone idx       # upper_arm_l/forearm_l/hand_l/... -> Node3D
 var gun_parts := {}       # A2B 枪部件名 -> Node3D
 var gun_rest := {}        # 部件名 -> rest position
 var gun_clips := {}       # clip名 -> 解析后的 JSON
@@ -331,6 +335,7 @@ func _load_config() -> void:
 		# 旧手模设置键(hand/hand2/hand3)直接忽略:0.1.21 起只有 A2B 手模
 		sprint_dist = clampf(float(cfg.get_value("set", "sprint_dist", 110.0)), 60.0, 220.0)
 		mouse_mode_opt = clampi(int(cfg.get_value("set", "mouse_mode", 0)), 0, 1)
+		hand_opt = clampi(int(cfg.get_value("set", "hand_opt", 0)), 0, 1)
 		ads_mode = clampi(int(cfg.get_value("set", "ads_mode", 2)), 0, 2)
 		# 旧档里已删除功能的设置键直接忽略,不影响启动
 		ads_slide = bool(cfg.get_value("set", "ads_slide", true))
@@ -373,6 +378,7 @@ func _save_config() -> void:
 	cfg.set_value("set", "sens", mouse_sens)
 	cfg.set_value("set", "sprint_dist", sprint_dist)
 	cfg.set_value("set", "mouse_mode", mouse_mode_opt)
+	cfg.set_value("set", "hand_opt", hand_opt)
 	cfg.set_value("set", "ads_mode", ads_mode)
 	cfg.set_value("set", "ads_slide", ads_slide)
 	cfg.set_value("set", "lean_slide", lean_slide)
@@ -647,6 +653,7 @@ func _build_player() -> void:
 	a2b_root.rotation_degrees = Vector3(0, 180, 0)
 	gun_root.add_child(a2b_root)
 	_build_a2b_arms()
+	_build_gasmask_arms()
 
 func _build_a2b_arms() -> void:
 	# Project A2B 免费 Core Pack 机器人双臂(许可:可商用,不可转售资产本身)
@@ -706,6 +713,79 @@ func _build_a2b_arms() -> void:
 				m.rim = 0.45
 				m.rim_tint = 0.65
 				mi.material_override = m
+
+
+func _apply_hand_opt() -> void:
+	if arms_root:
+		arms_root.visible = hand_opt == 1
+	if gm_root:
+		gm_root.visible = hand_opt == 0
+
+func _build_gasmask_arms() -> void:
+	# 防毒面具士兵 © 天幻117(模之屋,作者简介:独创,允许开源使用);截取双臂+手套,骨骼蒙皮
+	var scene := load("res://assets/models/gasmask/gasmask_arms.glb") as PackedScene
+	if scene == null:
+		return
+	gm_root = scene.instantiate() as Node3D
+	gm_root.rotation_degrees = Vector3(0, 180, 0)
+	gm_root.scale = Vector3.ONE * 1.05
+	gun_root.add_child(gm_root)
+	var skels := gm_root.find_children("*", "Skeleton3D", true, false)
+	gm_skel = skels[0] as Skeleton3D if skels.size() > 0 else null
+	for mi in gm_root.find_children("*", "MeshInstance3D", true, false):
+		mi.layers = 2
+		mi.extra_cull_margin = 16384.0
+		mi.custom_aabb = AABB(Vector3(-3, -3, -3), Vector3(6, 6, 6))
+		if mi.mesh and mi.mesh.get_surface_count() > 0:
+			var base_mat: Material = mi.mesh.surface_get_material(0)
+			if base_mat is StandardMaterial3D:
+				var m := (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				m.emission_enabled = true
+				m.emission = Color(0.30, 0.34, 0.38)
+				m.emission_energy_multiplier = 0.10
+				if m.albedo_texture:
+					m.emission_texture = m.albedo_texture
+				m.rim_enabled = true
+				m.rim = 0.4
+				m.rim_tint = 0.6
+				mi.material_override = m
+	if gm_skel:
+		for i in gm_skel.get_bone_count():
+			gm_bones[gm_skel.get_bone_name(i)] = i
+	_apply_hand_opt()
+
+func _pose_gm_arm(side: String, wrist: Vector3, hand_basis: Basis) -> void:
+	# 与机器人手同一套两骨解析定位,骨长按防毒面具士兵骨架(上臂0.25/前臂0.235,根缩放1.16后与A2B接近)
+	if gm_skel == null:
+		return
+	var suf := ".L" if side == "l" else ".R"
+	var sgn := 1.0 if side == "l" else -1.0
+	var shoulder := Vector3(sgn * 0.20, -0.29, -0.33)
+	var l1 := 0.25
+	var l2 := 0.235
+	var to := wrist - shoulder
+	var d := clampf(to.length(), 0.05, l1 + l2 - 0.005)
+	var dir := to.normalized()
+	var target := shoulder + dir * d
+	var a := (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
+	var h := sqrt(maxf(l1 * l1 - a * a, 0.0))
+	var pole := Vector3(sgn * 0.55, -1.0, -0.30).normalized()
+	var perp := (pole - dir * dir.dot(pole)).normalized()
+	var elbow := shoulder + dir * a + perp * h
+	var upper_basis := _bone_basis(elbow - shoulder, pole)
+	var fore_basis := _bone_basis(target - elbow, pole)
+	_gm_set_bone("Shoulder" + suf, shoulder + Vector3(-sgn * 0.10, 0.05, -0.03), upper_basis)
+	_gm_set_bone("UpperArm" + suf, shoulder, upper_basis)
+	_gm_set_bone("Forearm" + suf, elbow, fore_basis)
+	_gm_set_bone("Hand" + suf, target, hand_basis)
+
+func _gm_set_bone(bname: String, origin: Vector3, basis: Basis) -> void:
+	if not gm_bones.has(bname):
+		return
+	var idx: int = gm_bones[bname]
+	# 全局姿态覆盖以静止全局基为参考:目标基 * 静止基逆,保证网格- Y 轴对齐骨骼方向
+	var rest_basis := gm_skel.get_bone_global_rest(idx).basis.orthonormalized()
+	gm_skel.set_bone_global_pose_override(idx, Transform3D(basis * rest_basis.inverse() * rest_basis, origin), 1.0, true)
 
 func _apply_finger_pose(gun_id: String) -> void:
 	# 每枪 game_fingers.txt:手指四元数(x y z w),右手食指 ready 态
@@ -835,11 +915,15 @@ func _update_arms_pose() -> void:
 	if arms_root == null:
 		return
 	var is_knife: bool = GUNS[gun_idx].get("knife", false)
-	arms_root.visible = true
+	arms_root.visible = hand_opt == 1
+	if gm_root:
+		gm_root.visible = hand_opt == 0
 	if is_knife:
 		# 右手握刀柄区,左手垂在左下(arms 本地 A2B 空间:+Z 前 +X 左)
 		_pose_arm("r", Vector3(-0.07, -0.12, 0.30), _grip_basis(Vector3(-0.55, -0.55, 0.45), Vector3(1, 0, 0)))
 		_pose_arm("l", Vector3(0.23, -0.30, 0.14), _grip_basis(Vector3(-0.4, -0.8, 0.2), Vector3(0, 0.4, 1)))
+		_pose_gm_arm("r", Vector3(-0.07, -0.12, 0.30), _grip_basis(Vector3(-0.55, -0.55, 0.45), Vector3(1, 0, 0)))
+		_pose_gm_arm("l", Vector3(0.23, -0.30, 0.14), _grip_basis(Vector3(-0.4, -0.8, 0.2), Vector3(0, 0.4, 1)))
 		return
 	if grip_socket == null or support_socket == null:
 		return
@@ -849,6 +933,11 @@ func _update_arms_pose() -> void:
 	# 右手:手指朝前下扣握把;左手:掌心朝上托护木,手指朝右前
 	_pose_arm("r", grip_w, _grip_basis(Vector3(0, -0.75, 0.45), Vector3(1, 0, 0)))
 	_pose_arm("l", sup_w, _grip_basis(Vector3(-0.85, -0.2, 0.3), Vector3(0, 1, 0.2)))
+	if gm_root:
+		var gm_grip := gm_root.to_local(grip_socket.global_position) + Vector3(-0.09, -0.06, -0.12)
+		var gm_sup := gm_root.to_local(support_socket.global_position) + Vector3(-0.025, -0.015, 0.01)
+		_pose_gm_arm("r", gm_grip, _grip_basis(Vector3(0, -0.75, 0.45), Vector3(1, 0, 0)))
+		_pose_gm_arm("l", gm_sup, _grip_basis(Vector3(-0.85, -0.2, 0.3), Vector3(0, 1, 0.2)))
 
 func _smooth01(x: float) -> float:
 	x = clampf(x, 0.0, 1.0)
@@ -1967,6 +2056,11 @@ func _build_menu() -> void:
 		func(i: int) -> void: fire_mode = i))
 	base.add_child(_switch_row("开火震动", vibrate_on,
 		func(v: bool) -> void: vibrate_on = v))
+	base.add_child(_choice_row("手模", ["防毒面具士兵", "机器人手"], hand_opt,
+		func(i: int) -> void:
+			hand_opt = i
+			_apply_hand_opt()
+			_save_config()))
 	base.add_child(_slider_row("总音量", master_volume * 100.0, 0, 100,
 		func(v: float) -> void:
 			master_volume = v / 100.0
@@ -2060,7 +2154,7 @@ func _build_menu() -> void:
 	# ---- 关于 ----
 	var about: VBoxContainer = menu_pages["关于"].get_child(0)
 	about.add_child(_mk_label("黑域·先行2 v%s(独立版,不覆盖旧版先行)" % VERSION, 24))
-	var credits := _mk_label("枪械/手模/动画: Project A2B 免费 Core Pack(可商用,不可转售资产本身)\n按键图标: 用户提供的 570 图标包(个人/商业可用,无需署名)\n刺刀: Quaternius CC0 模型,经 Touhid-HZ/shooter-asset-library(CC0,无需署名)\nAK 枪声/换弹/脚步: 用户提供的录音\n背包系统: GLoot v2.4.13 © Peter Kish,MIT 许可证(全文见 addons/gloot/LICENSE)", 17, Color(0.65, 0.68, 0.65))
+	var credits := _mk_label("枪械/手模/动画: Project A2B 免费 Core Pack(可商用,不可转售资产本身)\n按键图标: 用户提供的 570 图标包(个人/商业可用,无需署名)\n刺刀: Quaternius CC0 模型,经 Touhid-HZ/shooter-asset-library(CC0,无需署名)\nAK 枪声/换弹/脚步: 用户提供的录音\n背包系统: GLoot v2.4.13 © Peter Kish,MIT 许可证(全文见 addons/gloot/LICENSE)\n人物手模: 防毒面具士兵 © 天幻117,模之屋,允许开源使用", 17, Color(0.65, 0.68, 0.65))
 	about.add_child(credits)
 
 	menu_panel.visible = false
