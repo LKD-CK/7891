@@ -1,5 +1,5 @@
 extends Node3D
-## 移动模拟器 MoveSim2 0.1.23:GLoot v2.4.13(MIT,Peter Kish)背包 6x7 网格/拖拽/旋转/堆叠/丢弃拾取/存档;搜索与改枪未做(LK 暂缓);HK416 瞄具不变(原红点,镜内黑环变薄只留一点轮廓);AK/HK 机瞄短粗化;Mongrel 换 A2B Reaver 显示名 SCAR-H(全息红点 holo_sight,600rpm/20发,后坐力介于 HK416 与 AK 之间)
+## 移动模拟器 MoveSim2 0.1.24:改枪瞄具版(全枪可换 A2B 全部瞄具+机瞄,每枪独立保存);掉落物手动拾取+查看全部(不自动拾取);红点窗框加粗(SCAR-H 全息加圆润厚框/HK416 镜身微扩);AK/HK/SCAR 机瞄准星柱再加粗缩短、护耳加粗压低。0.1.23:GLoot v2.4.13(MIT,Peter Kish)背包 6x7 网格/拖拽/旋转/堆叠/丢弃拾取/存档;搜索与改枪未做(LK 暂缓);HK416 瞄具不变(原红点,镜内黑环变薄只留一点轮廓);AK/HK 机瞄短粗化;Mongrel 换 A2B Reaver 显示名 SCAR-H(全息红点 holo_sight,600rpm/20发,后坐力介于 HK416 与 AK 之间)
 ## 0.1.22(独立包 com.lk.movesim2,不覆盖旧版 com.lk.movesim)
 ## 0.1.21: 枪+手模换 Project A2B 免费 Core Pack(Vanguard红点/Mongrel四倍ACOG/AK-47机瞄+M9刀,机器人双臂)
 ## 动画用 A2B 自带 JSON clips(equip/idle/fire/reload/inspect/unequip),双手按 grip/support socket 定位+每枪手指姿态
@@ -15,7 +15,7 @@ extends Node3D
 ## 单独游戏:手模套现成动画(GDQuest/Ayush 整套 AK),不再自写 IK 拧手。原生安卓键鼠 + 自定义绑定 + 真实视角摇晃 + 触摸。
 ## raidpoint 只借鉴设计思路(数据驱动武器表/ADS 与腰射灵敏度分开),代码全部自写。
 
-const VERSION := "0.1.23"
+const VERSION := "0.1.24"
 
 # ---------- 数据驱动武器表 ----------
 # A2B 坐标:+Z 枪口 +X 枪左;eye/attach_pos/muzzle 为 A2B 空间,ads 为 gun_root 空间
@@ -31,7 +31,7 @@ const GUNS := [
 		"ads": Vector3(0.0, -0.060, -0.28), "ads_fov": 52.0, "reddot": true, "ads_scale": 1.0,
 		"rpm": 600.0, "mag": 20, "kick": 0.62, "reload": 2.35},
 	{"name": "AK-47", "id": "ak47", "path": "res://assets/models/a2b/ak47.glb",
-		"attach": "", "attach_pos": Vector3.ZERO,
+		"attach": "", "attach_pos": Vector3(0, 0.030, -0.06),
 		"eye": Vector3(0, 0.054, -0.20), "muzzle": Vector3(0, 0, 0.402),
 		"ads": Vector3(0.0, -0.042, -0.31), "ads_fov": 48.0, "ads_scale": 0.92, "hip_scale": 0.92, "hip_pos": Vector3(0.16, -0.16, -0.80),
 		"rpm": 600.0, "mag": 30, "kick": 0.78, "reload": 2.4},
@@ -39,6 +39,44 @@ const GUNS := [
 		"ads": Vector3(0.12, -0.14, -0.36), "ads_fov": 75.0, "ads_scale": 0.92,
 		"rpm": 130.0, "mag": 0, "kick": 0.0, "reload": 0.0},
 ]
+
+# ---------- 改枪:全部 A2B 瞄具(每枪可换,独立保存) ----------
+# id, 显示名, 倍率, eye socket 高度(开镜对齐用)
+const OPTICS := [
+	["none", "机瞄", 1.0, 0.024],
+	["red_dot", "红点", 1.0, 0.024],
+	["holo_sight", "全息", 1.0, 0.026],
+	["reflex_sight", "Reflex", 1.0, 0.024],
+	["tube_red_dot", "筒式红点", 1.0, 0.028],
+	["micro_dot", "微型红点", 1.05, 0.025],
+	["diamond_sight", "菱形机瞄", 1.0, 0.028],
+	["ghost_ring", "圆环机瞄", 1.0, 0.028],
+	["trident_sight", "三叉机瞄", 1.0, 0.028],
+	["prism_sight", "棱镜2x", 2.0, 0.0255],
+	["compact_scope", "紧凑2x", 2.0, 0.027],
+	["scout_scope", "侦察2.5x", 2.5, 0.039],
+	["acog", "ACOG 4x", 4.0, 0.030],
+	["hunting_scope", "猎用6x", 6.0, 0.0384],
+	["sniper_scope", "狙击8x", 8.0, 0.040],
+	["ranging_scope", "测距12x", 12.0, 0.044],
+	["target_scope", "靶用12x", 12.0, 0.041],
+]
+var gun_optics := {"vanguard": "red_dot", "reaver": "holo_sight", "ak47": "none"}
+var bp_ground_open := false
+var bp_gunsmith_open := false
+var bp_near: Dictionary = {}
+
+func _optic_row(oid: String) -> Array:
+	for row in OPTICS:
+		if row[0] == oid:
+			return row
+	return OPTICS[0]
+
+func _current_optic_id() -> String:
+	return str(gun_optics.get(str(GUNS[gun_idx].id), "none"))
+
+func _current_mag() -> float:
+	return float(_optic_row(_current_optic_id())[2])
 
 # ---------- 动作与默认绑定 ----------
 # kind: key=物理键码, mouse=鼠标键序号(1左 2右 3中 4滚轮上 5滚轮下 8/9侧键)
@@ -60,6 +98,9 @@ const ACTIONS := [
 	["knife", "M9刺刀", "key", KEY_3],
 	["inspect", "检视武器", "key", KEY_I],
 	["backpack", "背包", "key", KEY_B],
+	["pickup", "拾取", "key", KEY_F],
+	["ground", "查看地面物品", "key", KEY_G],
+	["gunsmith", "改枪", "key", KEY_T],
 	["menu", "绑定/设置", "key", KEY_ESCAPE],
 ]
 
@@ -228,14 +269,19 @@ func _ready() -> void:
 	_build_hud()
 	_build_menu()
 	_bp_init()
+	var env_optic := OS.get_environment("MOVESIM_OPTIC")
+	if env_optic.contains(":"):
+		var parts := env_optic.split(":")
+		gun_optics[str(GUNS[int(parts[0])].id)] = parts[1]
 	_equip_gun(0)
 	_start_ambient()
-	if shot_mode == "backpack" or shot_mode == "backpackdrag":
+	if shot_mode in ["backpack", "backpackdrag", "pickup", "groundlist"]:
 		if OS.get_environment("MOVESIM_BP_RESET") == "1":
 			_bp_reset_initial()
 			_save_config()
-		_bp_open(true)
-		bp_selected = bp_inv.get_item_by_id("gpu")
+		if shot_mode in ["backpack", "backpackdrag"]:
+			_bp_open(true)
+			bp_selected = bp_inv.get_item_by_id("gpu")
 	elif shot_mode == "bind":
 		_open_menu(true)
 	elif shot_mode == "layout":
@@ -306,6 +352,10 @@ func _load_config() -> void:
 						"fy": clampf(float(parts[1]), 0.05, 0.95),
 						"scale": clampf(float(parts[2]), 0.6, 1.6),
 						"alpha": clampf(float(parts[3]), 0.2, 1.0)}
+		for gid in gun_optics:
+			var ov := str(cfg.get_value("gunsmith", gid, ""))
+			if ov != "":
+				gun_optics[gid] = ov
 		bp_saved_raw = str(cfg.get_value("backpack", "data", ""))
 		bp_dropped_raw = str(cfg.get_value("backpack", "dropped", ""))
 
@@ -343,6 +393,8 @@ func _save_config() -> void:
 	elif bp_saved_raw != "":
 		cfg.set_value("backpack", "data", bp_saved_raw)
 		cfg.set_value("backpack", "dropped", bp_dropped_raw)
+	for gid in gun_optics:
+		cfg.set_value("gunsmith", gid, str(gun_optics[gid]))
 	cfg.save("user://movesim.cfg")
 
 func _bind_name(act: String) -> String:
@@ -725,7 +777,8 @@ func _update_gun_clip(delta: float) -> void:
 			var nd: Node3D = gun_parts[part_name]
 			if nd and gun_rest.has(part_name):
 				nd.position = gun_rest[part_name]
-				nd.transform.basis = Basis.IDENTITY
+				if not nd.has_meta("keep_basis"):
+					nd.transform.basis = Basis.IDENTITY
 		_play_clip("idle")
 
 func _bone_basis(dir: Vector3, ref: Vector3) -> Basis:
@@ -983,8 +1036,43 @@ func _optic_materials(att: Node3D) -> void:
 	body_shader.code = "shader_type spatial;\nrender_mode cull_disabled;\nvarying vec3 local_pos;\nvoid vertex() { local_pos = VERTEX; VERTEX.z *= 0.62; }\nvoid fragment() { if (length(local_pos.xy) < 0.0148) { discard; } ALBEDO = vec3(0.16, 0.17, 0.19); ROUGHNESS = 0.58; METALLIC = 0.25; SPECULAR = 0.6; }\n"
 	var body_mat := ShaderMaterial.new()
 	body_mat.shader = body_shader
+	# SCAR-H 全息窗框太细(LK 0.1.23 反馈):沿窗沿加一圈圆润厚框(胶囊条),
+	# 对照暗区全息参考(框有明显厚度不挡视野);窗内通光面不变,红点居中
+	if att.find_child("holo_sight_hood", true, false):
+		var frame_mat := StandardMaterial3D.new()
+		frame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		frame_mat.albedo_color = Color(0.07, 0.075, 0.085)
+		for sx in [-1.0, 1.0]:
+			var side := MeshInstance3D.new()
+			side.name = "holo_frame_side_l" if sx < 0.0 else "holo_frame_side_r"
+			var sc := CapsuleMesh.new()
+			sc.radius = 0.0028
+			sc.height = 0.038
+			sc.radial_segments = 16
+			sc.rings = 8
+			sc.material = frame_mat
+			side.mesh = sc
+			side.position = Vector3(sx * 0.0212, 0.0233, 0.0063)
+			side.layers = 2
+			att.add_child(side)
+		var top := MeshInstance3D.new()
+		top.name = "holo_frame_top"
+		top.set_meta("keep_basis", true)
+		var tc := CapsuleMesh.new()
+		tc.radius = 0.0028
+		tc.height = 0.044
+		tc.radial_segments = 16
+		tc.rings = 8
+		tc.material = frame_mat
+		top.mesh = tc
+		top.rotation_degrees.z = 90.0
+		top.position = Vector3(0.0, 0.0412, 0.0063)
+		top.layers = 2
+		att.add_child(top)
 	for mi in att.find_children("*", "MeshInstance3D", true, false):
-		if mi.name == "red_dot_dot":
+		if mi.name.begins_with("holo_frame"):
+			continue
+		elif mi.name == "red_dot_dot":
 			mi.material_override = dot_mat
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		elif mi.name == "red_dot_emitter":
@@ -992,13 +1080,17 @@ func _optic_materials(att: Node3D) -> void:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		elif mi.name == "red_dot_body":
 			mi.material_override = body_mat
+			mi.scale = Vector3(1.07, 1.07, 1.0)  # 镜框再厚一圈,内黑环仍只留一点
 		elif mi.name == "holo_sight_reticle":
 			mi.visible = false  # 参考图只有居中小红点,不要环+十字分划
+		elif mi.name.ends_with("_dot") and mi.name != "diamond_sight_dot" and mi.name != "trident_sight_dot":
+			mi.material_override = dot_mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		elif mi.name == "holo_sight_dot":
 			mi.material_override = dot_mat
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi.scale = Vector3(1.7, 1.7, 1.0)
-		elif mi.name in ["red_dot_lens", "holo_sight_lens", "acog_objective", "acog_eyepiece"]:
+		elif mi.name.ends_with("_lens") or mi.name.ends_with("_objective") or mi.name.ends_with("_eyepiece"):
 			mi.material_override = lens_mat
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			if mi.name == "red_dot_lens":
@@ -1035,8 +1127,9 @@ func _equip_gun(idx: int) -> void:
 		gun_model = scene.instantiate() as Node3D
 		a2b_root.add_child(gun_model)
 		# 瞄具挂到 receiver(动画根节点)上:换弹/开火/检视/切枪时随枪身一起动,不再悬空不动
-		if str(cfg.get("attach", "")) != "":
-			var ascene := load(cfg.attach) as PackedScene
+		var optic_id := _current_optic_id()
+		if optic_id != "none":
+			var ascene := load("res://assets/models/a2b/%s.glb" % optic_id) as PackedScene
 			if ascene:
 				var att := ascene.instantiate() as Node3D
 				att.name = "optic_attach"
@@ -1057,22 +1150,27 @@ func _equip_gun(idx: int) -> void:
 			var post := MeshInstance3D.new()
 			var cap := CapsuleMesh.new()
 			var gid := str(cfg.id)
-			cap.radius = 0.0046 if gid in ["vanguard", "ak47", "reaver"] else 0.0029
-			cap.height = 0.007 if gid == "vanguard" else (0.010 if gid in ["ak47", "reaver"] else 0.028)
+			cap.radius = (0.0065 if gid == "vanguard" else (0.0075 if gid == "ak47" else 0.0060)) if gid in ["vanguard", "ak47", "reaver"] else 0.0029
+			cap.height = 0.002 if gid in ["vanguard", "ak47"] else (0.004 if gid == "reaver" else 0.022)
 			cap.radial_segments = 16
 			cap.rings = 8
-			cap.material = _mat(Color(0.07, 0.075, 0.08), 0.45, 0.7)
+			var post_mat := StandardMaterial3D.new()
+			post_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			post_mat.albedo_color = Color(0.06, 0.065, 0.07)
+			cap.material = post_mat
 			post.mesh = cap
 			# 缩短后抬高柱心,保持柱顶与原瞄准线齐平
-			post.position = Vector3(0, 0.0015 if gid == "vanguard" else (0.002 if gid in ["ak47", "reaver"] else -0.001), 0)
+			post.position = Vector3(0, -0.0025 if gid == "vanguard" else (-0.0015 if gid == "ak47" else -0.001), 0)
 			post.layers = 2
 			fs.add_child(post)
 			# 准星座护耳同样太细太长:横向加粗 + shader 切掉耳尖,耳高降到准星柱顶附近
 			var fsb := gun_model.find_child("front_sight_base", true, false) as MeshInstance3D
 			if fsb and gid in ["vanguard", "ak47"]:
-				fsb.scale.x = 1.35
+				fsb.set_meta("keep_basis", true)
+				fsb.scale.x = 1.9 if gid == "vanguard" else 2.6
+				fsb.scale.z = 1.3
 				var ear_shader := Shader.new()
-				var ear_top := 0.009 if gid == "vanguard" else 0.030
+				var ear_top := 0.004 if gid == "vanguard" else 0.018
 				ear_shader.code = "shader_type spatial;\nvarying vec3 local_pos;\nvoid vertex() { local_pos = VERTEX; }\nvoid fragment() { if (local_pos.y > %f) { discard; } ALBEDO = vec3(0.07, 0.075, 0.08); ROUGHNESS = 0.5; METALLIC = 0.6; }\n" % ear_top
 				var ear_mat := ShaderMaterial.new()
 				ear_mat.shader = ear_shader
@@ -1119,6 +1217,7 @@ const BTNS := [
 	["lean_left", Vector2(235, -150), 34.0, "lean_l"],
 	["lean_right", Vector2(335, -150), 34.0, "lean_r"],
 	["backpack", Vector2(-250, -420), 36.0, "backpack"],  # 右上区背包图标,纳入触摸布局编辑
+	["gunsmith", Vector2(-340, -420), 36.0, "gunsmith"],  # 改枪图标,纳入触摸布局编辑
 ]
 # 摇杆底座同样纳入布局自定义(位置/大小/透明度),默认左下
 const JOY_BTN := ["joystick", Vector2(150, -150), 68.0, "joystick"]
@@ -1374,13 +1473,13 @@ func _update_scope(optic_now: bool) -> void:
 		scope_rect.visible = optic_now and ads_t > 0.55
 		if scope_rect.visible:
 			var vp := get_viewport().get_visible_rect().size
-			var d := minf(vp.x, vp.y) * 0.99
+			var d := minf(vp.x, vp.y) * 0.82
 			scope_rect.position = (vp - Vector2(d, d)) * 0.5
 			scope_rect.size = Vector2(d, d)
 			scope_rect.modulate.a = clampf((ads_t - 0.55) / 0.45, 0.0, 1.0)
 	if on and scope_cam and camera:
 		scope_cam.global_transform = camera.global_transform
-		scope_cam.fov = lerpf(fov_base, 38.0, ads_t)
+		scope_cam.fov = lerpf(fov_base, maxf(9.0, 52.0 / _current_mag()), ads_t)
 
 func _draw_scope_detail(c: Vector2, r: float, a: float, vp: Vector2) -> void:
 	# 镜外保留正常视野,仅轻微变暗(和平精英3倍镜式),不再全黑
@@ -1413,7 +1512,7 @@ func _draw_scope_detail(c: Vector2, r: float, a: float, vp: Vector2) -> void:
 		var sp := c + Vector2(cos(ang), sin(ang)) * (r + 2.0)
 		hud.draw_circle(sp, 6.0, Color(0.30, 0.32, 0.35, 0.95 * a))
 		hud.draw_line(sp + Vector2(-4, 0), sp + Vector2(4, 0), Color(0.06, 0.06, 0.07, a), 2.0)
-	hud.draw_string(font, c + Vector2(-24, r - 34), "4×", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.75, 0.78, 0.80, 0.9 * a))
+	hud.draw_string(font, c + Vector2(-24, r - 34), "%sx" % str(_current_mag()).replace(".0", ""), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.75, 0.78, 0.80, 0.9 * a))
 	# 镜片玻璃感:淡青镀膜底色 + 斜向反光带 + 边缘高光,中心保持清晰
 	hud.draw_circle(c, r - 14.0, Color(0.45, 0.72, 0.78, 0.07 * a))
 	hud.draw_arc(c, r - 30.0, PI * 0.92, PI * 1.42, 40, Color(0.85, 0.95, 1.0, 0.30 * a), 20.0)
@@ -1440,9 +1539,9 @@ func _draw_hud() -> void:
 	var vp := hud.size
 	var c := vp * 0.5
 	# AUG 光学瞄具(0.1.7 精致化):厚实金属镜框/倒角高光/调节旋钮/镜片反光/精细分划,镜外周围可见
-	var optic: bool = GUNS[gun_idx].get("optic", false)
+	var optic: bool = _current_mag() >= 2.0
 	if optic and ads_t > 0.55:
-		_draw_scope_detail(c, vp.y * 0.495, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0), vp)
+		_draw_scope_detail(c, vp.y * 0.41, clampf((ads_t - 0.55) / 0.45, 0.0, 1.0), vp)
 	# 红点/机瞄用 A2B 模型瞄具本身,不再叠 2D 绘制
 	# 准星(光学瞄具完全开镜时隐藏,用分划)
 	if not (optic and ads_t > 0.9) and ads_t < 0.55:
@@ -1480,6 +1579,29 @@ func _draw_hud() -> void:
 		var tp2 := Vector2(vp.x * 0.5 - tw2 * 0.5 - 16, vp.y * 0.16)
 		hud.draw_rect(Rect2(tp2, Vector2(tw2 + 32, 40)), Color(0.05, 0.06, 0.07, 0.88))
 		hud.draw_string(font, tp2 + Vector2(16, 28), bp_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.95, 0.95, 0.9))
+	# 掉落物靠近:拾取 + 查看全部两个图标按钮(离开范围消失)
+	if not bp_near.is_empty() and not bp_open and is_instance_valid(bp_near.item):
+		var centers := _bp_pickup_centers(vp)
+		var iname := _bp_item_name(bp_near.item)
+		var nw := font.get_string_size(iname, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+		hud.draw_rect(Rect2(centers[0] + Vector2(-nw * 0.5 - 12, -92), Vector2(nw + 24, 34)), Color(0.05, 0.06, 0.07, 0.85))
+		hud.draw_string(font, centers[0] + Vector2(-nw * 0.5, -68), iname, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.98, 0.88, 0.45))
+		for bi in 2:
+			var bc: Vector2 = centers[bi]
+			hud.draw_circle(bc, 46, Color(0.08, 0.09, 0.10, 0.72))
+			hud.draw_arc(bc, 46, 0, TAU, 48, Color(0.98, 0.78, 0.15, 0.9), 2.5)
+			if bi == 0:
+				hud.draw_line(bc + Vector2(0, 14), bc + Vector2(0, -16), Color(0.95, 0.95, 0.92), 6.0)
+				hud.draw_line(bc + Vector2(-13, -4), bc + Vector2(0, -18), Color(0.95, 0.95, 0.92), 6.0)
+				hud.draw_line(bc + Vector2(13, -4), bc + Vector2(0, -18), Color(0.95, 0.95, 0.92), 6.0)
+				hud.draw_line(bc + Vector2(-18, 20), bc + Vector2(18, 20), Color(0.95, 0.95, 0.92), 5.0)
+			else:
+				for gx in [-1, 0, 1]:
+					for gy in [-1, 0, 1]:
+						hud.draw_rect(Rect2(bc + Vector2(gx * 17 - 6, gy * 17 - 6), Vector2(12, 12)), Color(0.95, 0.95, 0.92))
+			var bl := "拾取 F" if bi == 0 else "查看全部"
+			var bw := font.get_string_size(bl, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x
+			hud.draw_string(font, bc + Vector2(-bw * 0.5, 68), bl, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.95, 0.95, 0.92))
 	# 图标按钮
 	for b in BTNS:
 		var center := _btn_center(b, vp)
@@ -1564,6 +1686,11 @@ func _draw_icon(kind: String, c: Vector2, s: float, alpha := 1.0) -> void:
 			hud.draw_rect(Rect2(c + Vector2(-s * 0.58, -s * 0.55), Vector2(s * 1.16, s * 1.4)), col)
 			hud.draw_rect(Rect2(c + Vector2(-s * 0.36, s * 0.05), Vector2(s * 0.72, s * 0.58)), Color(0.12, 0.13, 0.15, 0.85 * alpha))
 			hud.draw_line(c + Vector2(-s * 0.58, -s * 0.12), c + Vector2(s * 0.58, -s * 0.12), Color(0.12, 0.13, 0.15, 0.85 * alpha), 4.0)
+		"gunsmith":  # 改枪:瞄具圆环+十字+底座
+			hud.draw_arc(c + Vector2(0, -s * 0.18), s * 0.52, 0, TAU, 36, col, 6.0)
+			hud.draw_circle(c + Vector2(0, -s * 0.18), 4.0, Color(1, 0.15, 0.1, 0.95 * alpha))
+			hud.draw_line(c + Vector2(0, s * 0.34), c + Vector2(0, s * 0.62), col, 7.0)
+			hud.draw_line(c + Vector2(-s * 0.55, s * 0.78), c + Vector2(s * 0.55, s * 0.78), col, 7.0)
 		"lean_l", "lean_r":  # 墙边探头:竖墙 + 头探出 + 箭头
 			var dir := -1.0 if kind == "lean_l" else 1.0
 			hud.draw_rect(Rect2(c + Vector2(-dir * s * 0.55 - s * 0.14, -s * 0.85), Vector2(s * 0.28, s * 1.7)), col)
@@ -2169,6 +2296,15 @@ func _look(rel: Vector2) -> void:
 func _on_touch(e: InputEventScreenTouch) -> void:
 	var vp := get_viewport().get_visible_rect().size
 	if e.pressed:
+		# 掉落物靠近按钮:拾取/查看全部(不挡开火键,位置在右侧中部)
+		if not bp_near.is_empty() and not bp_open:
+			var centers := _bp_pickup_centers(vp)
+			if e.position.distance_to(centers[0]) <= 56.0:
+				_bp_pickup_nearest()
+				return
+			if e.position.distance_to(centers[1]) <= 56.0:
+				_bp_open_ground()
+				return
 		# 先判图标按钮
 		for b in BTNS:
 			if e.position.distance_to(_btn_center(b, vp)) <= _btn_radius(b) + 8.0:
@@ -2182,6 +2318,8 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 						touch_held["ads"] = true
 				elif b[0] == "backpack":
 					_bp_open(true)
+				elif b[0] == "gunsmith":
+					_bp_open_gunsmith()
 				elif b[0] == "next_weapon":
 					_equip_gun(gun_idx + 1)
 				elif b[0] == "knife":
@@ -2268,7 +2406,13 @@ func _physics_process(delta: float) -> void:
 		_poll_prev()
 		return
 	_bp_update_dropped(delta)
-	_bp_try_pickups()
+	_bp_update_nearby()
+	if _action_just("pickup"):
+		_bp_pickup_nearest()
+	if _action_just("ground"):
+		_bp_open_ground()
+	if _action_just("gunsmith"):
+		_bp_open_gunsmith()
 	if bp_toast_t > 0.0:
 		bp_toast_t = maxf(bp_toast_t - delta, 0.0)
 	# 姿态切换
@@ -2430,8 +2574,10 @@ func _physics_process(delta: float) -> void:
 	recoil_cam_y = lerpf(recoil_cam_y, 0.0, delta * 4.5)
 	head.rotation = Vector3(pitch + recoil_cam + sin(bob_phase * 2.0) * 0.008 * bob_amt * sw, yaw + recoil_cam_y,
 		lean * -0.235 + cos(bob_phase) * 0.016 * bob_amt * sw)
-	var optic_now: bool = GUNS[gun_idx].get("optic", false)
-	camera.fov = fov_base if optic_now else lerpf(fov_base, float(GUNS[gun_idx].ads_fov), ads_t)
+	var mag_now := _current_mag()
+	var optic_now: bool = mag_now >= 2.0
+	var ads_fov_now := maxf(9.0, 52.0 / mag_now) if optic_now else float(GUNS[gun_idx].ads_fov)
+	camera.fov = lerpf(fov_base, ads_fov_now, ads_t)
 	# 腰射略大、开镜收到 ads_scale;避免缩到 0.6 导致手模成坨
 	var hip_sc := 0.92 if GUNS[gun_idx].get("knife", false) else float(GUNS[gun_idx].get("hip_scale", 1.1))
 	var ads_sc := float(GUNS[gun_idx].get("ads_scale", 0.88))
@@ -2462,6 +2608,9 @@ func _physics_process(delta: float) -> void:
 	# 持刀单独 hip:整组靠下、略右,给刀身留出左前空间(对标暗区)
 	var hip_pos: Vector3 = Vector3(0.10, -0.22, -0.42) if cfg.get("knife", false) else cfg.get("hip_pos", Vector3(0.18, -0.14, -0.70))
 	var ads_pos: Vector3 = cfg.ads
+	# 换瞄具后按 eye socket 高度差微调开镜枪位,分划保持居中
+	var base_eye := 0.024 if str(cfg.id) == "vanguard" else (0.026 if str(cfg.id) == "reaver" else 0.024)
+	ads_pos.y -= float(_optic_row(_current_optic_id())[3]) - base_eye
 	var gpos := hip_pos.lerp(ads_pos, ads_t)
 	# 疾跑:标准 FPS 持枪——适度下沉、略收,枪口朝左前下方;不横置右半屏、也不整枪出屏
 	sprint_t = move_toward(sprint_t, 1.0 if sprinting else 0.0, delta * 5.5)
@@ -2984,6 +3133,9 @@ func _bp_preview_size(item, rotated: bool) -> Vector2i:
 func _bp_open(open: bool) -> void:
 	if open and menu_open:
 		return
+	if not open:
+		bp_ground_open = false
+		bp_gunsmith_open = false
 	bp_open = open
 	if bp_canvas:
 		bp_canvas.visible = open
@@ -3106,6 +3258,12 @@ func _bp_show_toast(text: String) -> void:
 		bp_canvas.queue_redraw()
 
 func _bp_pointer_down(pos: Vector2, right := false) -> void:
+	if bp_ground_open:
+		_bp_ground_pointer(pos)
+		return
+	if bp_gunsmith_open:
+		_bp_gunsmith_pointer(pos)
+		return
 	var vp := get_viewport().get_visible_rect().size
 	var g := _bp_geom(vp)
 	if (g.close as Rect2).has_point(pos):
@@ -3193,7 +3351,7 @@ func _bp_drop_item(item) -> void:
 	var pos := player.global_position + fwd * 1.35
 	pos.y = 0.0
 	_bp_spawn_dropped(item, pos)
-	_bp_show_toast("已丢弃 %s(走过去拾取)" % item_name)
+	_bp_show_toast("已丢弃 %s(靠近按拾取)" % item_name)
 	_save_config()
 	bp_canvas.queue_redraw()
 
@@ -3225,46 +3383,208 @@ func _bp_spawn_dropped(item, pos: Vector3) -> void:
 	bp_drop_holder.add_child(node)
 	bp_dropped.append({"item": item, "node": node, "arm_at": time_alive + 0.8})
 
-func _bp_try_pickups(force := false) -> void:
-	if bp_open or menu_open or layout_edit:
+func _bp_nearby_entries(max_d := 3.0) -> Array:
+	var out: Array = []
+	for entry in bp_dropped:
+		if not is_instance_valid(entry.item) or not is_instance_valid(entry.node):
+			continue
+		var d := Vector2(player.global_position.x - entry.node.global_position.x,
+			player.global_position.z - entry.node.global_position.z).length()
+		if d <= max_d:
+			out.append({"entry": entry, "d": d})
+	out.sort_custom(func(a, b): return a.d < b.d)
+	var res: Array = []
+	for o in out:
+		res.append(o.entry)
+	return res
+
+func _bp_update_nearby() -> void:
+	var near := _bp_nearby_entries(2.4)
+	var first: Dictionary = near[0] if not near.is_empty() else {}
+	if first != bp_near:
+		bp_near = first
+		if hud:
+			hud.queue_redraw()
+
+func _bp_pickup_centers(vp: Vector2) -> Array:
+	return [Vector2(vp.x - 375, vp.y * 0.46), Vector2(vp.x - 255, vp.y * 0.46)]
+
+func _bp_pickup_nearest() -> void:
+	var near := _bp_nearby_entries(2.4)
+	if near.is_empty():
 		return
-	for entry in bp_dropped.duplicate():
-		var item = entry.item
-		var node: Node3D = entry.node
-		if not is_instance_valid(item) or not is_instance_valid(node):
-			bp_dropped.erase(entry)
-			continue
-		var d := Vector2(player.global_position.x - node.global_position.x,
-			player.global_position.z - node.global_position.z).length()
-		if d > 1.15 or (not force and time_alive < float(entry.arm_at)):
-			continue
-		var picked := false
-		var dst = null
-		for other in bp_inv.get_items():
-			if other.prototype_id == item.prototype_id \
-					and BPInvScript.get_item_max_stack_size(other) > 1 \
-					and _bp_stack(other) < BPInvScript.get_item_max_stack_size(other):
-				dst = other
-				break
-		if dst != null and BPInvScript.join_autosplit(dst, item):
-			picked = not is_instance_valid(item) or _bp_stack(item) <= 0
-			if not picked and is_instance_valid(item):
-				# 部分合并后剩余部分再找空位放
-				var free_place: Dictionary = bp_inv.find_free_place(item)
-				if free_place.success:
-					picked = bp_inv.add_item_at(item, free_place.position)
+	_bp_pickup_entry(near[0])
+	_bp_update_nearby()
+	if hud:
+		hud.queue_redraw()
+
+func _bp_pickup_entry(entry: Dictionary) -> bool:
+	var item = entry.item
+	var node: Node3D = entry.node
+	if not is_instance_valid(item) or not is_instance_valid(node):
+		bp_dropped.erase(entry)
+		return false
+	var picked := false
+	var dst = null
+	for other in bp_inv.get_items():
+		if other.prototype_id == item.prototype_id \
+				and BPInvScript.get_item_max_stack_size(other) > 1 \
+				and _bp_stack(other) < BPInvScript.get_item_max_stack_size(other):
+			dst = other
+			break
+	if dst != null and BPInvScript.join_autosplit(dst, item):
+		picked = not is_instance_valid(item) or _bp_stack(item) <= 0
+		if not picked and is_instance_valid(item):
+			var free_place: Dictionary = bp_inv.find_free_place(item)
+			if free_place.success:
+				picked = bp_inv.add_item_at(item, free_place.position)
+	else:
+		var free_place2: Dictionary = bp_inv.find_free_place(item)
+		if free_place2.success:
+			picked = bp_inv.add_item_at(item, free_place2.position)
+	if picked:
+		bp_dropped.erase(entry)
+		node.queue_free()
+		_bp_show_toast("拾取 %s" % _bp_item_name(dst if dst != null else item))
+		_save_config()
+	else:
+		_bp_show_toast("背包放不下:%s" % _bp_item_name(item))
+	return picked
+
+func _bp_open_ground() -> void:
+	if _bp_nearby_entries(3.0).is_empty():
+		return
+	bp_ground_open = true
+	bp_gunsmith_open = false
+	_bp_open(true)
+
+func _bp_open_gunsmith() -> void:
+	if GUNS[gun_idx].get("knife", false):
+		_bp_show_toast("刀不能改枪,先切到枪")
+		return
+	bp_gunsmith_open = true
+	bp_ground_open = false
+	_bp_open(true)
+
+func _bp_ground_geom(vp: Vector2) -> Dictionary:
+	var panel := Rect2(Vector2.ZERO, Vector2(minf(vp.x - 80.0, 760.0), minf(vp.y - 60.0, 470.0)))
+	panel.position = (vp - panel.size) * 0.5
+	return {"panel": panel,
+		"close": Rect2(panel.position + Vector2(panel.size.x - 58, 10), Vector2(46, 46)),
+		"all": Rect2(panel.position + Vector2(panel.size.x - 220, panel.size.y - 66), Vector2(196, 50))}
+
+func _bp_draw_ground(vp: Vector2) -> void:
+	var g := _bp_ground_geom(vp)
+	var panel: Rect2 = g.panel
+	bp_canvas.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.03, 0.04, 0.72))
+	bp_canvas.draw_rect(panel, Color(0.09, 0.10, 0.12, 0.97))
+	bp_canvas.draw_rect(panel, Color(0.98, 0.78, 0.15, 0.85), false, 2.5)
+	bp_canvas.draw_string(font, panel.position + Vector2(24, 42), "地面物品", HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(0.95, 0.95, 0.92))
+	var entries := _bp_nearby_entries(3.0)
+	bp_canvas.draw_string(font, panel.position + Vector2(150, 42), "%d 件 · 点图标拾取" % entries.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.65, 0.7, 0.68))
+	var cell := 92.0
+	var cols := maxi(1, int((panel.size.x - 48.0) / cell))
+	for i in entries.size():
+		var r := Rect2(panel.position + Vector2(24 + (i % cols) * cell, 64 + (i / cols) * cell), Vector2(cell - 8, cell - 8))
+		_bp_draw_item(entries[i].item, r, false, 1.0)
+	var ar: Rect2 = g.all
+	bp_canvas.draw_rect(ar, Color(0.20, 0.22, 0.25, 0.96))
+	bp_canvas.draw_rect(ar, Color(0.98, 0.78, 0.15, 0.8), false, 1.5)
+	bp_canvas.draw_string(font, ar.position + Vector2(38, 34), "全部拾取", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.95, 0.95, 0.92))
+	var cr: Rect2 = g.close
+	bp_canvas.draw_rect(cr, Color(0.22, 0.24, 0.26, 0.95))
+	bp_canvas.draw_line(cr.position + Vector2(13, 13), cr.position + Vector2(33, 33), Color(0.95, 0.95, 0.92), 4.0)
+	bp_canvas.draw_line(cr.position + Vector2(33, 13), cr.position + Vector2(13, 33), Color(0.95, 0.95, 0.92), 4.0)
+	if bp_toast_t > 0.0 and bp_toast != "":
+		bp_canvas.draw_string(font, panel.position + Vector2(24, panel.size.y - 24), bp_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.88, 0.4))
+
+func _bp_ground_pointer(pos: Vector2) -> void:
+	var vp := get_viewport().get_visible_rect().size
+	var g := _bp_ground_geom(vp)
+	if (g.close as Rect2).has_point(pos) or not (g.panel as Rect2).has_point(pos):
+		_bp_open(false)
+		return
+	if (g.all as Rect2).has_point(pos):
+		for entry in _bp_nearby_entries(3.0):
+			_bp_pickup_entry(entry)
+		bp_canvas.queue_redraw()
+		return
+	var panel: Rect2 = g.panel
+	var cell := 92.0
+	var cols := maxi(1, int((panel.size.x - 48.0) / cell))
+	var entries := _bp_nearby_entries(3.0)
+	for i in entries.size():
+		var r := Rect2(panel.position + Vector2(24 + (i % cols) * cell, 64 + (i / cols) * cell), Vector2(cell - 8, cell - 8))
+		if r.has_point(pos):
+			_bp_pickup_entry(entries[i])
+			bp_canvas.queue_redraw()
+			return
+
+func _bp_gunsmith_geom(vp: Vector2) -> Dictionary:
+	var panel := Rect2(Vector2.ZERO, Vector2(minf(vp.x - 60.0, 980.0), minf(vp.y - 40.0, 540.0)))
+	panel.position = (vp - panel.size) * 0.5
+	return {"panel": panel, "close": Rect2(panel.position + Vector2(panel.size.x - 58, 10), Vector2(46, 46))}
+
+var _optic_tex_cache := {}
+func _optic_texture(oid: String) -> Texture2D:
+	if oid == "none":
+		return null
+	if not _optic_tex_cache.has(oid):
+		_optic_tex_cache[oid] = load("res://assets/icons/optics/%s.png" % oid)
+	return _optic_tex_cache[oid]
+
+func _bp_draw_gunsmith(vp: Vector2) -> void:
+	var g := _bp_gunsmith_geom(vp)
+	var panel: Rect2 = g.panel
+	bp_canvas.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.03, 0.04, 0.72))
+	bp_canvas.draw_rect(panel, Color(0.09, 0.10, 0.12, 0.97))
+	bp_canvas.draw_rect(panel, Color(0.98, 0.78, 0.15, 0.85), false, 2.5)
+	bp_canvas.draw_string(font, panel.position + Vector2(24, 42), "改枪 · %s" % GUNS[gun_idx].name, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(0.95, 0.95, 0.92))
+	bp_canvas.draw_string(font, panel.position + Vector2(230, 42), "点瞄具即装 · 每把枪独立保存", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.65, 0.7, 0.68))
+	var cell_w := 118.0
+	var cell_h := 104.0
+	var cols := maxi(1, int((panel.size.x - 48.0) / cell_w))
+	var cur := _current_optic_id()
+	for i in OPTICS.size():
+		var row: Array = OPTICS[i]
+		var r := Rect2(panel.position + Vector2(24 + (i % cols) * cell_w, 64 + (i / cols) * cell_h), Vector2(cell_w - 10, cell_h - 10))
+		var sel: bool = row[0] == cur
+		bp_canvas.draw_rect(r, Color(0.16, 0.18, 0.20, 0.95))
+		bp_canvas.draw_rect(r, Color(0.98, 0.78, 0.15, 0.95) if sel else Color(1, 1, 1, 0.18), false, 3.0 if sel else 1.5)
+		var tex := _optic_texture(str(row[0]))
+		if tex:
+			bp_canvas.draw_texture_rect(tex, Rect2(r.position + Vector2(9, 4), Vector2(r.size.x - 18, r.size.y - 34)), false)
 		else:
-			var free_place2: Dictionary = bp_inv.find_free_place(item)
-			if free_place2.success:
-				picked = bp_inv.add_item_at(item, free_place2.position)
-		if picked:
-			bp_dropped.erase(entry)
-			node.queue_free()
-			_bp_show_toast("拾取 %s" % _bp_item_name(dst if dst != null else item))
+			var c := r.get_center() + Vector2(0, -12)
+			bp_canvas.draw_line(c + Vector2(0, 16), c + Vector2(0, -18), Color(0.95, 0.95, 0.92), 6.0)
+			bp_canvas.draw_line(c + Vector2(-22, 16), c + Vector2(22, 16), Color(0.95, 0.95, 0.92), 5.0)
+		var label := str(row[1])
+		var tw := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+		bp_canvas.draw_string(font, Vector2(r.position.x + (r.size.x - tw) * 0.5, r.position.y + r.size.y - 8), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.98, 0.85, 0.35) if sel else Color(0.92, 0.93, 0.9))
+	var cr: Rect2 = g.close
+	bp_canvas.draw_rect(cr, Color(0.22, 0.24, 0.26, 0.95))
+	bp_canvas.draw_line(cr.position + Vector2(13, 13), cr.position + Vector2(33, 33), Color(0.95, 0.95, 0.92), 4.0)
+	bp_canvas.draw_line(cr.position + Vector2(33, 13), cr.position + Vector2(13, 33), Color(0.95, 0.95, 0.92), 4.0)
+
+func _bp_gunsmith_pointer(pos: Vector2) -> void:
+	var vp := get_viewport().get_visible_rect().size
+	var g := _bp_gunsmith_geom(vp)
+	if (g.close as Rect2).has_point(pos) or not (g.panel as Rect2).has_point(pos):
+		_bp_open(false)
+		return
+	var panel: Rect2 = g.panel
+	var cell_w := 118.0
+	var cell_h := 104.0
+	var cols := maxi(1, int((panel.size.x - 48.0) / cell_w))
+	for i in OPTICS.size():
+		var r := Rect2(panel.position + Vector2(24 + (i % cols) * cell_w, 64 + (i / cols) * cell_h), Vector2(cell_w - 10, cell_h - 10))
+		if r.has_point(pos):
+			gun_optics[str(GUNS[gun_idx].id)] = str(OPTICS[i][0])
 			_save_config()
-		elif time_alive > bp_pickup_warn_t:
-			bp_pickup_warn_t = time_alive + 2.5
-			_bp_show_toast("背包放不下:%s" % _bp_item_name(item))
+			_equip_gun(gun_idx)
+			_bp_show_toast("%s 装上 %s" % [GUNS[gun_idx].name, OPTICS[i][1]])
+			bp_canvas.queue_redraw()
+			return
 
 func _bp_update_dropped(delta: float) -> void:
 	for entry in bp_dropped:
@@ -3306,6 +3626,12 @@ func _bp_draw() -> void:
 	var vp := bp_canvas.size
 	if vp.x < 10.0:
 		vp = get_viewport().get_visible_rect().size
+	if bp_ground_open:
+		_bp_draw_ground(vp)
+		return
+	if bp_gunsmith_open:
+		_bp_draw_gunsmith(vp)
+		return
 	var g := _bp_geom(vp)
 	var cell: float = g.cell
 	var panel: Rect2 = g.panel
@@ -3608,6 +3934,21 @@ func _run_capture() -> void:
 		if shot_mode == "knifeswing":
 			_swing_knife()
 			await get_tree().create_timer(0.20).timeout
+	if shot_mode == "gunsmith":
+		_bp_open_gunsmith()
+		await get_tree().create_timer(0.6).timeout
+	if shot_mode == "pickup" or shot_mode == "groundlist":
+		for iid in ["ruby", "gold_watch", "medkit"]:
+			var it = bp_inv.get_item_by_id(iid)
+			if it:
+				bp_inv.remove_item(it)
+				_bp_spawn_dropped(it, player.global_position + Vector3(-sin(yaw), 0, -cos(yaw)) * 1.6 + Vector3(0.4, 0, 0))
+		_bp_update_nearby()
+		hud.queue_redraw()
+		await get_tree().create_timer(0.7).timeout
+		if shot_mode == "groundlist":
+			_bp_open_ground()
+			await get_tree().create_timer(0.5).timeout
 	if shot_mode.begins_with("ads"):
 		var ads_arg := shot_mode.trim_prefix("ads")
 		_equip_gun(int(ads_arg))
@@ -4188,7 +4529,7 @@ func _key_test() -> void:
 	await get_tree().create_timer(0.1).timeout
 	if shots_fired <= before:
 		fails.append("fire after backpack close failed")
-	# 丢弃到脚边(地面可见)再走过去拾取
+	# 丢弃到脚边:走过去不自动拾取,靠近出现按钮,手动拾取才进包
 	var ruby_item = bp_inv.get_item_by_id("ruby")
 	_bp_drop_item(ruby_item)
 	if bp_inv.has_item(ruby_item) or bp_dropped.is_empty():
@@ -4197,9 +4538,26 @@ func _key_test() -> void:
 		var drop_node: Node3D = bp_dropped[bp_dropped.size() - 1].node
 		player.global_position = Vector3(drop_node.global_position.x, 0.1, drop_node.global_position.z)
 		player.velocity = Vector3.ZERO
-		_bp_try_pickups(true)
+		await get_tree().create_timer(0.4).timeout
+		if bp_inv.get_item_by_id("ruby") != null:
+			fails.append("auto pickup still on")
+		_bp_update_nearby()
+		if bp_near.is_empty():
+			fails.append("nearby pickup button missing")
+		_bp_pickup_nearest()
 		if bp_inv.get_item_by_id("ruby") == null:
-			fails.append("pickup ruby failed")
+			fails.append("manual pickup ruby failed")
+	# 改枪:换瞄具保存 + 每枪独立
+	gun_optics["ak47"] = "acog"
+	gun_optics["vanguard"] = "holo_sight"
+	_save_config()
+	var cfg_gs := ConfigFile.new()
+	if cfg_gs.load("user://movesim.cfg") != OK or str(cfg_gs.get_value("gunsmith", "ak47", "")) != "acog" \
+			or str(cfg_gs.get_value("gunsmith", "vanguard", "")) != "holo_sight":
+		fails.append("gunsmith optic save failed")
+	gun_optics["ak47"] = "none"
+	gun_optics["vanguard"] = "red_dot"
+	_save_config()
 	# GLoot 序列化往返 + 存档文件含背包数据
 	var tmp_inv = BPInvScript.new()
 	add_child(tmp_inv)
